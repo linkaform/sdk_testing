@@ -22,3 +22,5 @@ TURN_DATA_15864 = {
     "nombre_suplente": "",
     "checkin_id": "" 
 }
+# Suplente que el guardia escribe en nombre-suplente.tsx (TB-130).
+SUPLENTE_INTEGRACION = "Suplente de prueba QA"
