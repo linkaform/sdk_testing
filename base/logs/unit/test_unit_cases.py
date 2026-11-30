@@ -1,7 +1,7 @@
 # coding: utf-8
 
-"""Logs: Script Log (list_script_logs y get_script_log_content) y Workflow Log,
-sin tocar la cuenta.
+"""Logs: Script Log (list_script_logs y get_script_log_content) y Workflow Log
+(list_workflow_logs y get_workflow_log_detail), sin tocar la cuenta.
 Notion: TB-371 a TB-380 (TB-372 en test_list_script_logs.py).
 
 Unitarios principales de la seccion (maximo 10) y sus C10_TRIGGERS:
@@ -12,7 +12,7 @@ salen SKIPPED.
 
 import pytest
 
-from .helpers import script_logs_simulados
+from .helpers import script_logs_simulados, workflow_logs_simulados
 from ..data.logs_data import (
     FECHA_INICIO,
     FECHA_FIN,
@@ -31,7 +31,7 @@ from ..data.logs_data import (
 
 pytestmark = pytest.mark.back("sanic")
 
-C10_TRIGGERS = ["_to_date", "get_script_log_content", "list_script_logs"]
+C10_TRIGGERS = ["_to_date", "_build_match", "get_script_log_content", "list_script_logs", "list_workflow_logs"]
 
 
 @pytest.mark.unit
@@ -123,3 +123,23 @@ def test_script_log_el_contenido_del_log_oculta_el_token_del_usuario(script_logs
 
     assert TOKEN_BEARER not in contenido and JWT_USUARIO not in contenido, "El log muestra el token del usuario"
     assert "Bearer ***" in contenido and "***jwt***" in contenido
+
+
+@pytest.mark.unit
+@pytest.mark.target("list_workflow_logs", "_build_match")
+def test_workflow_log_el_filtro_de_exito_o_error_usa_el_resultado_de_la_ejecucion(workflow_logs, mocker):
+    """
+    TB-377: el filtro de estatus del Workflow Log manda "success" o "error".
+    list_workflow_logs debe filtrar por el resultado de la ejecución
+    (workflow_sucess en verdadero o falso); si no, la pestaña de errores
+    mezcla ejecuciones que salieron bien.
+    """
+    logs = workflow_logs
+    coleccion = workflow_logs_simulados(logs, mocker)
+
+    logs.list_workflow_logs(status="success")
+    logs.list_workflow_logs(status="error")
+
+    exito, error = [llamada.args[0][0]["$match"] for llamada in coleccion.aggregate.call_args_list]
+    assert exito.get("workflow_sucess") is True
+    assert error.get("workflow_sucess") is False
