@@ -51,3 +51,13 @@ URL_SIN_HTTPS = "http://f001.backblazeb2.com/file/app-linkaform/logs/qa_script_3
 TOKEN_BEARER = "Bearer qa376.token-del-usuario"
 JWT_USUARIO = "eyJfalso_QA376.no_es_un_token.firma_qa"
 CONTENIDO_LOG = f"Authorization: {TOKEN_BEARER}\njwt={JWT_USUARIO}\nfin del script\n"
+
+# Ejecuciones de workflow (lo que lee list_workflow_logs): un "Ejecutar
+# script" (regla 7) con el log en Backblaze, un "Enviar correo" (regla 5) cuya
+# respuesta también es una URL, y un "Ejecutar script" que falló sin archivo.
+ERROR_WORKFLOW = "Script terminó con error: KeyError 'folio'"
+EJECUCIONES_WORKFLOW = [
+    {"_id": "6a0000000000000000000378", "workflow_rule": 7, "workflow_sucess": True, "response_head": URL_LOG},
+    {"_id": "6a0000000000000000000379", "workflow_rule": 5, "workflow_sucess": True, "response_head": URL_LOG},
+    {"_id": "6a0000000000000000000380", "workflow_rule": 7, "workflow_sucess": False, "response_head": ERROR_WORKFLOW},
+]

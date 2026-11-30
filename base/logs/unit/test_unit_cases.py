@@ -27,6 +27,8 @@ from ..data.logs_data import (
     TOKEN_BEARER,
     JWT_USUARIO,
     CONTENIDO_LOG,
+    ERROR_WORKFLOW,
+    EJECUCIONES_WORKFLOW,
 )
 
 pytestmark = pytest.mark.back("sanic")
@@ -143,3 +145,22 @@ def test_workflow_log_el_filtro_de_exito_o_error_usa_el_resultado_de_la_ejecucio
     exito, error = [llamada.args[0][0]["$match"] for llamada in coleccion.aggregate.call_args_list]
     assert exito.get("workflow_sucess") is True
     assert error.get("workflow_sucess") is False
+
+
+@pytest.mark.unit
+@pytest.mark.target("list_workflow_logs")
+def test_workflow_log_solo_ejecutar_script_trae_liga_y_los_errores_traen_su_mensaje(workflow_logs, mocker):
+    """
+    TB-378: en el Workflow Log solo la acción "Ejecutar script" tiene archivo
+    de log; otra acción cuya respuesta sea una URL no debe mostrar liga. Una
+    ejecución que falló sin archivo debe traer el mensaje de error para que
+    se vea qué pasó.
+    """
+    logs = workflow_logs
+    workflow_logs_simulados(logs, mocker, registros=EJECUCIONES_WORKFLOW)
+
+    script, correo, fallido = logs.list_workflow_logs()["records"]
+
+    assert (script["has_log"], script["log_url"]) == (True, URL_LOG)
+    assert (correo["has_log"], correo["log_url"]) == (False, "")
+    assert (fallido["has_log"], fallido["error"]) == (False, ERROR_WORKFLOW)
