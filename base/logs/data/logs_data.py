@@ -61,3 +61,5 @@ EJECUCIONES_WORKFLOW = [
     {"_id": "6a0000000000000000000379", "workflow_rule": 5, "workflow_sucess": True, "response_head": URL_LOG},
     {"_id": "6a0000000000000000000380", "workflow_rule": 7, "workflow_sucess": False, "response_head": ERROR_WORKFLOW},
 ]
+# Id que llega al detalle cuando no es un ObjectId.
+ID_INVALIDO = "no-es-un-id"

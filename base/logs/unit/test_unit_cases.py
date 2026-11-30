@@ -29,11 +29,12 @@ from ..data.logs_data import (
     CONTENIDO_LOG,
     ERROR_WORKFLOW,
     EJECUCIONES_WORKFLOW,
+    ID_INVALIDO,
 )
 
 pytestmark = pytest.mark.back("sanic")
 
-C10_TRIGGERS = ["_to_date", "_build_match", "get_script_log_content", "list_script_logs", "list_workflow_logs"]
+C10_TRIGGERS = ["_to_date", "_build_match", "get_script_log_content", "get_workflow_log_detail", "list_script_logs", "list_workflow_logs"]
 
 
 @pytest.mark.unit
@@ -164,3 +165,19 @@ def test_workflow_log_solo_ejecutar_script_trae_liga_y_los_errores_traen_su_mens
     assert (script["has_log"], script["log_url"]) == (True, URL_LOG)
     assert (correo["has_log"], correo["log_url"]) == (False, "")
     assert (fallido["has_log"], fallido["error"]) == (False, ERROR_WORKFLOW)
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_workflow_log_detail")
+def test_workflow_log_el_detalle_con_un_id_invalido_da_error_sin_consultar(workflow_logs, mocker):
+    """
+    TB-379: si el detalle de una ejecución se pide con un id que no es
+    ObjectId, get_workflow_log_detail debe responder "id invalido" sin
+    consultar la colección, en lugar de tronar con el error de bson.
+    """
+    logs = workflow_logs
+    coleccion = workflow_logs_simulados(logs, mocker)
+
+    assert logs.get_workflow_log_detail(ID_INVALIDO) == {"error": "id invalido"}
+
+    coleccion.aggregate.assert_not_called()
