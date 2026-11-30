@@ -44,3 +44,10 @@ LOGS_CON_Y_SIN_ARCHIVO = [
 # URLs que no se deben descargar: otro host y Backblaze sin https.
 URL_OTRO_HOST = "https://otro-sitio.com/logs/qa_script_375.log"
 URL_SIN_HTTPS = "http://f001.backblazeb2.com/file/app-linkaform/logs/qa_script_375.log"
+
+# Contenido de un archivo de log: el comando completo guarda el token del
+# usuario como Bearer y el jwt suelto. El jwt es falso: solo tiene la forma
+# que oculta Sanic (eyJ + tres partes), no se puede decodificar.
+TOKEN_BEARER = "Bearer qa376.token-del-usuario"
+JWT_USUARIO = "eyJfalso_QA376.no_es_un_token.firma_qa"
+CONTENIDO_LOG = f"Authorization: {TOKEN_BEARER}\njwt={JWT_USUARIO}\nfin del script\n"

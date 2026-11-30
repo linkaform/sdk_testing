@@ -24,6 +24,9 @@ from ..data.logs_data import (
     LOGS_CON_Y_SIN_ARCHIVO,
     URL_OTRO_HOST,
     URL_SIN_HTTPS,
+    TOKEN_BEARER,
+    JWT_USUARIO,
+    CONTENIDO_LOG,
 )
 
 pytestmark = pytest.mark.back("sanic")
@@ -102,3 +105,21 @@ def test_script_log_no_se_descarga_un_log_de_una_url_que_no_es_de_backblaze(scri
     assert logs.get_script_log_content(URL_SIN_HTTPS) == {"error": "URL de log no valida"}
 
     descargar.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_script_log_content")
+def test_script_log_el_contenido_del_log_oculta_el_token_del_usuario(script_logs, mocker):
+    """
+    TB-376: el archivo de log guarda el comando completo del script, con el
+    token del usuario. get_script_log_content lo muestra y permite
+    descargarlo, así que debe ocultar el Bearer y el jwt antes de regresarlo.
+    """
+    logs = script_logs
+    respuesta = mocker.MagicMock(status_code=200, content=CONTENIDO_LOG.encode())
+    mocker.patch("requests.get", return_value=respuesta)
+
+    contenido = logs.get_script_log_content(URL_LOG)["content"]
+
+    assert TOKEN_BEARER not in contenido and JWT_USUARIO not in contenido, "El log muestra el token del usuario"
+    assert "Bearer ***" in contenido and "***jwt***" in contenido
