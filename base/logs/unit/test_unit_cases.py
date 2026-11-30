@@ -30,6 +30,9 @@ from ..data.logs_data import (
     ERROR_WORKFLOW,
     EJECUCIONES_WORKFLOW,
     ID_INVALIDO,
+    ID_EJECUCION,
+    FOLIO_REGISTRO,
+    DETALLE_EJECUCION,
 )
 
 pytestmark = pytest.mark.back("sanic")
@@ -181,3 +184,25 @@ def test_workflow_log_el_detalle_con_un_id_invalido_da_error_sin_consultar(workf
     assert logs.get_workflow_log_detail(ID_INVALIDO) == {"error": "id invalido"}
 
     coleccion.aggregate.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_workflow_log_detail")
+def test_workflow_log_el_detalle_oculta_secretos_y_muestra_el_json(workflow_logs, mocker):
+    """
+    TB-380: el detalle de una ejecución muestra las peticiones y respuestas
+    guardadas, que traen el token del usuario. get_workflow_log_detail debe
+    ocultar el Bearer y el jwt, y regresar como objeto lo que es JSON para que
+    el front lo muestre ordenado.
+    """
+    logs = workflow_logs
+    workflow_logs_simulados(logs, mocker, registros=[DETALLE_EJECUCION])
+
+    detalle = logs.get_workflow_log_detail(ID_EJECUCION)
+
+    peticion = detalle["record_request"]
+    assert isinstance(peticion, dict), f"La petición no se regresó como JSON: {peticion!r}"
+    assert peticion["headers"]["Authorization"] == "Bearer ***"
+    assert peticion["folio"] == FOLIO_REGISTRO
+    respuesta = detalle["workflow_response"]
+    assert JWT_USUARIO not in respuesta and "***jwt***" in respuesta, "La respuesta muestra el jwt del usuario"

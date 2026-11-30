@@ -63,3 +63,15 @@ EJECUCIONES_WORKFLOW = [
 ]
 # Id que llega al detalle cuando no es un ObjectId.
 ID_INVALIDO = "no-es-un-id"
+
+# Detalle de una ejecución (get_workflow_log_detail): la petición del registro
+# es JSON con el token en los headers; la respuesta del workflow es texto con
+# el jwt suelto.
+ID_EJECUCION = "6a0000000000000000000380"
+FOLIO_REGISTRO = "1-380"
+DETALLE_EJECUCION = {
+    "_id": ID_EJECUCION,
+    "record_request_content": '{"headers": {"Authorization": "' + TOKEN_BEARER + '"}, "folio": "' + FOLIO_REGISTRO + '"}',
+    "workflow_response_content": f"respuesta del script con jwt {JWT_USUARIO}",
+    "record_response_code": 201,
+}
