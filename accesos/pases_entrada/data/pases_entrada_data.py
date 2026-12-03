@@ -205,3 +205,30 @@ PASE_GUARDADO = {"status_code": 201, "json": {"id": "000000000000000000000041"}}
 
 # Lo que regresa autorizar_pase_acceso: el catálogo de quién autoriza el pase.
 AUTORIZACION_PASE = {"autorizado_por": AUTORIZADO_POR}
+
+# Unitarios de update_full_pass (Editar pase de entrada): el pase que se edita
+# y un vehículo y un equipo con foto, con las llaves cortas que manda el front
+# (las mismas que regresa get_my_pases).
+FOLIO_PASE_UNIT = "PASE-QA-1"
+ID_PASE_UNIT = "0000000000000000000000a1"
+FOTO_VEHICULO_PASE = [{"file_name": "auto-qa.jpg", "file_url": "https://ejemplo.com/auto-qa.jpg"}]
+FOTO_EQUIPO_PASE = [{"file_name": "laptop-qa.jpg", "file_url": "https://ejemplo.com/laptop-qa.jpg"}]
+VEHICULO_CON_FOTO = {
+    "tipo": "Automóvil",
+    "marca": "Nissan",
+    "modelo": "Versa",
+    "placas": "QA-123",
+    "color": "Blanco",
+    "estado": "Nuevo León",
+    "foto_vehiculo": FOTO_VEHICULO_PASE,
+}
+EQUIPO_CON_FOTO = {
+    "tipo": "Computo",
+    "nombre": "Laptop QA",
+    "marca": "Dell",
+    "modelo": "Latitude",
+    "serie": "SERIE-QA-1",
+    "color": "Negro",
+    "foto_equipo": FOTO_EQUIPO_PASE,
+}
+EDICION_GUARDADA = {"status_code": 202}

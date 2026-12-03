@@ -14,6 +14,7 @@ from ..data.pases_entrada_data import (
     PASE_NUEVO,
     DIAS_VIGENTE,
     PASE_GUARDADO,
+    EDICION_GUARDADA,
 )
 
 
@@ -78,3 +79,21 @@ def crear_pase_simulado(acceso_obj, mocker):
     ):
         mocker.patch.object(de(acceso_obj, metodo), metodo, return_value=valor)
     return mocker.patch.object(acceso_obj.lkf_api, "post_forms_answers", return_value=dict(PASE_GUARDADO))
+
+
+def editar_pase_simulado(acceso_obj, mocker):
+    """
+    Simula lo que update_full_pass consulta fuera de la función (usuario,
+    empleado, forma, registro por folio y lo que heredan los acompañantes)
+    para revisar solo cómo arma las respuestas. Regresa el mock del guardado
+    (patch_forms_answers), que recibe la metadata con las answers.
+    """
+    mocker.patch.object(acceso_obj.lkf_api, "get_metadata", return_value={})
+    mocker.patch.object(acceso_obj.lkf_api, "get_user_by_id", return_value={"timezone": acceso_obj.user["timezone"]})
+    for metodo, valor in (
+        ("get_employee_data", {}),
+        ("get_record_by_folio", {}),
+        ("_heredar_visita_acompanantes", None),
+    ):
+        mocker.patch.object(de(acceso_obj, metodo), metodo, return_value=valor)
+    return mocker.patch.object(acceso_obj.net, "patch_forms_answers", return_value=dict(EDICION_GUARDADA))
