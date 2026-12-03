@@ -24,7 +24,7 @@ if lkf_back.back() == "sanic":
     for ruta in (lkf_back.SANIC_APP, os.path.join(lkf_back.SANIC_APP, "config")):
         if ruta not in sys.path:
             sys.path.insert(0, ruta)
-    from lkf_addons.base.app import ScriptLogs, UsersAdmin
+    from lkf_addons.base.app import ScriptLogs, UsersAdmin, WorkflowLogs
     from account_settings import settings
 
 
@@ -91,5 +91,20 @@ def script_logs(_script_logs_base):
     """Copia de la instancia de la corrida con el usuario de la cuenta activa.
     Mockear siempre con mocker."""
     logs = copy.copy(_script_logs_base)
+    logs.user = _usuario_cuenta_activa()
+    return logs
+
+
+@pytest.fixture(scope='session')
+def _workflow_logs_base():
+    """La instancia se crea una sola vez por corrida, como en la ruta de Sanic."""
+    return WorkflowLogs(settings)
+
+
+@pytest.fixture
+def workflow_logs(_workflow_logs_base):
+    """Copia de la instancia de la corrida con el usuario de la cuenta activa.
+    Mockear siempre con mocker."""
+    logs = copy.copy(_workflow_logs_base)
     logs.user = _usuario_cuenta_activa()
     return logs

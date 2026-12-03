@@ -1,7 +1,7 @@
 # coding: utf-8
 
-"""Logs: Script Log (list_script_logs y get_script_log_content) y Workflow Log,
-sin tocar la cuenta.
+"""Logs: Script Log (list_script_logs y get_script_log_content) y Workflow Log
+(list_workflow_logs y get_workflow_log_detail), sin tocar la cuenta.
 Notion: TB-371 a TB-380 (TB-372 en test_list_script_logs.py).
 
 Unitarios principales de la seccion (maximo 10) y sus C10_TRIGGERS:
@@ -12,7 +12,7 @@ salen SKIPPED.
 
 import pytest
 
-from .helpers import script_logs_simulados
+from .helpers import script_logs_simulados, workflow_logs_simulados
 from ..data.logs_data import (
     FECHA_INICIO,
     FECHA_FIN,
@@ -24,11 +24,20 @@ from ..data.logs_data import (
     LOGS_CON_Y_SIN_ARCHIVO,
     URL_OTRO_HOST,
     URL_SIN_HTTPS,
+    TOKEN_BEARER,
+    JWT_USUARIO,
+    CONTENIDO_LOG,
+    ERROR_WORKFLOW,
+    EJECUCIONES_WORKFLOW,
+    ID_INVALIDO,
+    ID_EJECUCION,
+    FOLIO_REGISTRO,
+    DETALLE_EJECUCION,
 )
 
 pytestmark = pytest.mark.back("sanic")
 
-C10_TRIGGERS = ["_to_date", "get_script_log_content", "list_script_logs"]
+C10_TRIGGERS = ["_to_date", "_build_match", "get_script_log_content", "get_workflow_log_detail", "list_script_logs", "list_workflow_logs"]
 
 
 @pytest.mark.unit
@@ -102,3 +111,98 @@ def test_script_log_no_se_descarga_un_log_de_una_url_que_no_es_de_backblaze(scri
     assert logs.get_script_log_content(URL_SIN_HTTPS) == {"error": "URL de log no valida"}
 
     descargar.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_script_log_content")
+def test_script_log_el_contenido_del_log_oculta_el_token_del_usuario(script_logs, mocker):
+    """
+    TB-376: el archivo de log guarda el comando completo del script, con el
+    token del usuario. get_script_log_content lo muestra y permite
+    descargarlo, así que debe ocultar el Bearer y el jwt antes de regresarlo.
+    """
+    logs = script_logs
+    respuesta = mocker.MagicMock(status_code=200, content=CONTENIDO_LOG.encode())
+    mocker.patch("requests.get", return_value=respuesta)
+
+    contenido = logs.get_script_log_content(URL_LOG)["content"]
+
+    assert TOKEN_BEARER not in contenido and JWT_USUARIO not in contenido, "El log muestra el token del usuario"
+    assert "Bearer ***" in contenido and "***jwt***" in contenido
+
+
+@pytest.mark.unit
+@pytest.mark.target("list_workflow_logs", "_build_match")
+def test_workflow_log_el_filtro_de_exito_o_error_usa_el_resultado_de_la_ejecucion(workflow_logs, mocker):
+    """
+    TB-377: el filtro de estatus del Workflow Log manda "success" o "error".
+    list_workflow_logs debe filtrar por el resultado de la ejecución
+    (workflow_sucess en verdadero o falso); si no, la pestaña de errores
+    mezcla ejecuciones que salieron bien.
+    """
+    logs = workflow_logs
+    coleccion = workflow_logs_simulados(logs, mocker)
+
+    logs.list_workflow_logs(status="success")
+    logs.list_workflow_logs(status="error")
+
+    exito, error = [llamada.args[0][0]["$match"] for llamada in coleccion.aggregate.call_args_list]
+    assert exito.get("workflow_sucess") is True
+    assert error.get("workflow_sucess") is False
+
+
+@pytest.mark.unit
+@pytest.mark.target("list_workflow_logs")
+def test_workflow_log_solo_ejecutar_script_trae_liga_y_los_errores_traen_su_mensaje(workflow_logs, mocker):
+    """
+    TB-378: en el Workflow Log solo la acción "Ejecutar script" tiene archivo
+    de log; otra acción cuya respuesta sea una URL no debe mostrar liga. Una
+    ejecución que falló sin archivo debe traer el mensaje de error para que
+    se vea qué pasó.
+    """
+    logs = workflow_logs
+    workflow_logs_simulados(logs, mocker, registros=EJECUCIONES_WORKFLOW)
+
+    script, correo, fallido = logs.list_workflow_logs()["records"]
+
+    assert (script["has_log"], script["log_url"]) == (True, URL_LOG)
+    assert (correo["has_log"], correo["log_url"]) == (False, "")
+    assert (fallido["has_log"], fallido["error"]) == (False, ERROR_WORKFLOW)
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_workflow_log_detail")
+def test_workflow_log_el_detalle_con_un_id_invalido_da_error_sin_consultar(workflow_logs, mocker):
+    """
+    TB-379: si el detalle de una ejecución se pide con un id que no es
+    ObjectId, get_workflow_log_detail debe responder "id invalido" sin
+    consultar la colección, en lugar de tronar con el error de bson.
+    """
+    logs = workflow_logs
+    coleccion = workflow_logs_simulados(logs, mocker)
+
+    assert logs.get_workflow_log_detail(ID_INVALIDO) == {"error": "id invalido"}
+
+    coleccion.aggregate.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_workflow_log_detail")
+def test_workflow_log_el_detalle_oculta_secretos_y_muestra_el_json(workflow_logs, mocker):
+    """
+    TB-380: el detalle de una ejecución muestra las peticiones y respuestas
+    guardadas, que traen el token del usuario. get_workflow_log_detail debe
+    ocultar el Bearer y el jwt, y regresar como objeto lo que es JSON para que
+    el front lo muestre ordenado.
+    """
+    logs = workflow_logs
+    workflow_logs_simulados(logs, mocker, registros=[DETALLE_EJECUCION])
+
+    detalle = logs.get_workflow_log_detail(ID_EJECUCION)
+
+    peticion = detalle["record_request"]
+    assert isinstance(peticion, dict), f"La petición no se regresó como JSON: {peticion!r}"
+    assert peticion["headers"]["Authorization"] == "Bearer ***"
+    assert peticion["folio"] == FOLIO_REGISTRO
+    respuesta = detalle["workflow_response"]
+    assert JWT_USUARIO not in respuesta and "***jwt***" in respuesta, "La respuesta muestra el jwt del usuario"
