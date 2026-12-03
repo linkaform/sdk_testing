@@ -232,10 +232,12 @@ def test_cierre_normal_deja_la_caseta_cerrada_y_cierra_la_asistencia(accesos_no_
     TB-276: un cierre normal debe guardar la caseta 'cerrada', con fecha de
     cierre y tipo 'regular', marcar la salida del guardia que seguía dentro y
     cerrarle la asistencia. Si falta algo, la caseta sigue abierta o el
-    guardia sigue con asistencia abierta.
+    guardia sigue con asistencia abierta. Quien cierra es el guardia que está
+    dentro (si ya no está dentro, ver test_cierre_turno.py).
     """
     acc = accesos_no_api
     guardar, asistencia = checkout_simulado(acc, mocker)
+    mocker.patch.dict(acc.user, {"user_id": GUARDIA_ID})
 
     res = acc.do_checkout(checkin_id=CHECKIN_ABIERTO["_id"], location=LOCATION, area=AREA)
 
