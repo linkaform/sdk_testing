@@ -135,3 +135,10 @@ EDICION_AJENA = {k: v for k, v in INCIDENCIA_AJENA.items() if k not in ("_id", "
 COMENTARIO_CAMBIADO = "Comentario cambiado por alguien sin permiso"
 # Campo de la forma que la lista no regresa: no debe aceptarse de quien no edita.
 LLAVE_FUERA_DE_LA_LISTA = "accion_correctiva_incidencia"
+
+# 2612-1774: "Asignado a" con el catálogo Usuarios. La incidencia de antes trae
+# el usuario como lo regresa get_list_incidences (nombre e id).
+USUARIO_ASIGNADO = {"id": 30069, "nombre": "Caseta 3 (químicos)", "email": "caseta3@ejemplo.com"}
+OTRO_USUARIO_ID = 30070
+INCIDENCIA_ASIGNADA = {**INCIDENCIA_CON_FALLA, "asignado_a": USUARIO_ASIGNADO["nombre"], "asignado_a_id": USUARIO_ASIGNADO["id"]}
+INCIDENCIA_AJENA_ASIGNADA = {**INCIDENCIA_ASIGNADA, "puede_editar": False}
