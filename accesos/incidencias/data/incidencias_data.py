@@ -45,7 +45,8 @@ AFECTACION_CON_MONTO = {"tipo_afectacion": "Daño", "descripcion_afectacion": "P
 # Editar: folio, la incidencia como estaba (lo que regresa _incidencia_formateada)
 # y dos seguimientos: uno que ya existía (trae registrado_por) y uno nuevo.
 FOLIO_INCIDENCIA = "731-10"
-INCIDENCIA_ANTES = {"_id": "6a0000000000000000000001", "folio": FOLIO_INCIDENCIA, "estatus": "abierto"}
+# puede_editar: get_list_incidences lo calcula (admin o quien la creó, 2612-1773).
+INCIDENCIA_ANTES = {"_id": "6a0000000000000000000001", "folio": FOLIO_INCIDENCIA, "estatus": "abierto", "puede_editar": True}
 SEGUIMIENTO_EXISTENTE = {"accion_correctiva_incidencia": "Se revisó la cámara", "registrado_por": "Supervisor QA"}
 SEGUIMIENTO_NUEVO = {"accion_correctiva_incidencia": "Se cambió la chapa"}
 
@@ -126,3 +127,11 @@ FOLIO_INEXISTENTE = "999999-10"
 # Seguimiento vacío: el default de incidencias_sdk.py cuando no llega la llave
 # seguimientos_incidencia.
 SEGUIMIENTO_VACIO = []
+
+# 2612-1773: incidencia que creó otro y el usuario no es admin (puede_editar
+# False). Lo que manda el detalle es la incidencia completa (datosCompletos).
+INCIDENCIA_AJENA = {**INCIDENCIA_CON_FALLA, "puede_editar": False, "afectacion_patrimonial_incidencia": []}
+EDICION_AJENA = {k: v for k, v in INCIDENCIA_AJENA.items() if k not in ("_id", "folio", "puede_editar")}
+COMENTARIO_CAMBIADO = "Comentario cambiado por alguien sin permiso"
+# Campo de la forma que la lista no regresa: no debe aceptarse de quien no edita.
+LLAVE_FUERA_DE_LA_LISTA = "accion_correctiva_incidencia"
