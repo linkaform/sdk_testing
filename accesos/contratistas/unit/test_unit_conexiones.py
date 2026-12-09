@@ -169,3 +169,25 @@ def test_el_sync_de_documentos_no_detiene_la_respuesta(accesos_no_api):
     suelta.set()
     assert fin.wait(5), "El segundo paso no corrió después del error del primero"
     assert hechos == [("lento", "d1"), ("despues", "d1")]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_juntar_comentarios")
+def test_los_comentarios_de_la_otra_cuenta_llegan_recortados():
+    """
+    Los comentarios llegan de la otra cuenta tal como ella los manda. Si
+    falla, una cuenta conectada puede meter campos de más o textos enormes en
+    los documentos de la otra.
+    """
+    from lkf_addons.accesos.contratistas_fields import CONTRATISTAS_FIELDS as F
+    from lkf_addons.accesos.contratistas_sync import MAX_COMENTARIO, _juntar_comentarios
+
+    f = F["documentos_de_cumplimiento"]
+    mio = {f["comentario_autor"]: "yo@a.com", f["comentario_fecha"]: "2026-12-08 10:00:00", f["comentario_texto"]: "hola"}
+    llega = {f["comentario_autor"]: "cli@b.com", f["comentario_fecha"]: "2026-12-08 11:00:00",
+             f["comentario_texto"]: "x" * (MAX_COMENTARIO + 50), "otro_campo": "no"}
+    hilo = _juntar_comentarios(f, [mio], [mio, llega, "basura"])
+    assert hilo[0] == mio
+    assert len(hilo) == 2, "Se repitió un comentario o entró algo que no es comentario"
+    assert set(hilo[1]) == {f["comentario_autor"], f["comentario_fecha"], f["comentario_texto"]}
+    assert len(hilo[1][f["comentario_texto"]]) == MAX_COMENTARIO
