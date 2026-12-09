@@ -191,3 +191,8 @@ def test_los_comentarios_de_la_otra_cuenta_llegan_recortados():
     assert len(hilo) == 2, "Se repitió un comentario o entró algo que no es comentario"
     assert set(hilo[1]) == {f["comentario_autor"], f["comentario_fecha"], f["comentario_texto"]}
     assert len(hilo[1][f["comentario_texto"]]) == MAX_COMENTARIO
+
+    from lkf_addons.accesos.contratistas_sync import MAX_COMENTARIOS
+
+    propios = [{**mio, f["comentario_texto"]: f"m{i}"} for i in range(MAX_COMENTARIOS)]
+    assert _juntar_comentarios(f, propios, [llega]) == propios, "Lo que llegó desplazó comentarios propios"
