@@ -196,3 +196,24 @@ def test_los_comentarios_de_la_otra_cuenta_llegan_recortados():
 
     propios = [{**mio, f["comentario_texto"]: f"m{i}"} for i in range(MAX_COMENTARIOS)]
     assert _juntar_comentarios(f, propios, [llega]) == propios, "Lo que llegó desplazó comentarios propios"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_usuario")
+def test_el_usuario_de_relacion_no_choca_entre_clientes_del_mismo_contratista():
+    """
+    Prueba del 2026-12-10 (pocsoter 17372 invita a seguridad 10): el username
+    de LinkaForm es único en toda la plataforma y cada cliente empieza sus
+    relaciones en R-0001. Con `sync-<cuenta>-<folio>` el segundo cliente
+    quería crear `sync-10-r-0001`, que ya existía en josepato (126), y la
+    conexión no se podía aceptar. Ahora el nombre lleva las dos cuentas.
+    """
+    from lkf_addons.accesos.contratistas_conexiones import _usuario
+
+    assert _usuario("17372", "10", "R-0001") == "sync-17372-10-r-0001"
+    assert _usuario("126", "10", "R-0001") != _usuario("17372", "10", "R-0001"), \
+        "Dos clientes con el mismo folio generan el mismo usuario en el mismo contratista"
+    assert _usuario("10", "17372", "R-0001") != _usuario("10", "126", "R-0001"), \
+        "El contratista genera el mismo usuario para dos clientes"
+    assert _usuario("10", "17372", "R-0001") != _usuario("17372", "10", "R-0001")
+    assert len(_usuario("1" * 40, "2" * 40, "R-0001")) < 75
