@@ -584,22 +584,14 @@ def test_create_access_pass_web_created_from_siempre_proceso(accesos_api):
     )
 
 @pytest.mark.integration
-@pytest.mark.xfail(
-    reason=(
-        "auto_registro valida el telefono contra r'\\d{10}' (sin '+' ni "
-        "codigo de pais), pero el front siempre manda el telefono CON "
-        "prefijo (igual que los demas flujos)."
-        ),
-    strict=False,
-)
 def test_create_access_pass_status_code_201_auto_registro(accesos_api):
     """
     create_access_pass() debe responder 201 al crear un pase con
     created_from='auto_registro' y datos validos (flujo de autoregistro).
- 
+
     Usa el telefono en el formato real que manda el front (con prefijo,
-    igual que PASE_ENTRADA por default), no el formato de 10 digitos
-    pelones que exige la validacion actual de auto_registro. Ver xfail.
+    igual que PASE_ENTRADA por default); auto_registro acepta 10 digitos
+    o con lada.
     """
     accesos_api.use_api = False
     pase = _build_pase()
