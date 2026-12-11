@@ -30,7 +30,8 @@ pytest_plugins = ["lkf_target", "lkf_back"]
 from lkf_modules.accesos.items.scripts.Accesos.accesos_utils import Accesos
 from account_settings import settings
 
-PREPROD_HOST = 'preprod.linkaform.com'
+# sbx-preprod es una copia de prod restaurada para pruebas: cuenta como preprod.
+PREPROD_HOSTS = ('preprod.linkaform.com', 'sbx-preprod.linkaform.com')
 
 def pytest_addoption(parser):
     parser.addoption(
@@ -79,9 +80,9 @@ def _requiere_entorno_preprod(request):
         if request.config.getoption('--allow-prod-integration'):
             return
         host = settings.config.get('HOST')
-        assert host == PREPROD_HOST, (
-            f"Entorno activo apunta a '{host}', se esperaba '{PREPROD_HOST}'. "
-            "Corre './lkf workon preprod' (o LKF_ENV=preprod) antes de integration/e2e, "
+        assert host in PREPROD_HOSTS, (
+            f"Entorno activo apunta a '{host}', se esperaba uno de {PREPROD_HOSTS}. "
+            "Corre './lkf workon preprod' o './lkf workon sbx-preprod' antes de integration/e2e, "
             "o pasa --allow-prod-integration para correr a propósito contra el entorno activo."
         )
 
