@@ -45,4 +45,8 @@ def tareas(_tareas_base, mocker):
         mocker.patch.object(type(svc), nombre, new_callable=mocker.PropertyMock, return_value=valor)
     mocker.patch.object(svc, "cr", mocker.MagicMock(), create=True)
     mocker.patch.object(svc, "lkf_api", mocker.MagicMock())
+    # Si se puede leer con la credencial de la cuenta en nombre de quien llama: por defecto sí, para
+    # que leer empleados no consulte roles ni menús. Las pruebas de la credencial lo deciden con
+    # `svc._may_use_account_jwt.return_value` y prueban el método real desde la clase.
+    mocker.patch.object(svc, "_may_use_account_jwt", return_value=True)
     return svc

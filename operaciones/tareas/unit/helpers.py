@@ -52,21 +52,52 @@ def tarea(svc, estatus="asignada", *, creador=CREADOR_ID, responsable=RESPONSABL
     }
 
 
-def quien(*, user_id=CREADOR_ID, supervisor=False, admin=False, ubicaciones=(UBICACION,)):
-    """Quien llama, como lo arma _actor."""
+# Alcance de una ubicación (como lo arma Tareas._scope): si se puede escribir y en qué áreas
+# (None = toda la ubicación).
+SOLO_LECTURA = {"write": False, "areas": None}
+
+
+def con_areas(*areas, escritura=True):
+    """Alcance de una ubicación limitado a esas áreas."""
+    return {"write": escritura, "areas": list(areas)}
+
+
+def quien(*, user_id=CREADOR_ID, supervisor=False, admin=False, ubicaciones=(UBICACION,), alcance=None):
+    """Quien llama, como lo arma _actor. `ubicaciones` son de escritura y sin límite de áreas;
+    `alcance` ({ubicación: {"write": bool, "areas": None | [...]}}) suma otras o cambia esas."""
+    scope = {ubicacion: {"write": True, "areas": None} for ubicacion in ubicaciones}
+    scope.update(alcance or {})
     return {
         "user_id": user_id,
         "roles": [],
         "is_admin": admin,
         "is_supervisor": supervisor or admin,
-        "locations": sorted(ubicaciones),
+        "locations": sorted(scope),
+        "scope": scope,
     }
 
 
 def leer(svc, mocker, registro, actor):
-    """`actor` lee `registro`; la relación sale de _relation, como en producción."""
+    """`actor` lee `registro`; la relación sale de _relation, como en producción. Se salta lo que
+    decide _get_record (a quién deja entrar y si puede escribir): eso lo prueba leer_de_la_base."""
     rel = svc._relation(registro, actor)
     return mocker.patch.object(svc, "_get_record", return_value=(registro, actor, rel))
+
+
+def leer_de_la_base(svc, mocker, registro, actor, roles_supervisores=()):
+    """`actor` lee `registro` por el camino real de _get_record, con la base mockeada: así se
+    prueba lo que _get_record decide (la visibilidad y si quien llama puede escribir). Deja lista
+    la base con mongo()."""
+    mongo(svc, roles_supervisores)
+    base = svc.cr.find_one.side_effect
+
+    def find_one(filtro, *args, **kwargs):
+        if filtro.get("form_id") == svc.tareas_form and filtro.get("_id") == registro["_id"]:
+            return registro
+        return base(filtro, *args, **kwargs)
+
+    svc.cr.find_one.side_effect = find_one
+    mocker.patch.object(svc, "_actor", return_value=actor)
 
 
 def reloj(svc, mocker):

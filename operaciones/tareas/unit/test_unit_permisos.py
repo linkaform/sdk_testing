@@ -1,34 +1,64 @@
 # coding: utf-8
 
 """Tareas: quién ve cada tarea y qué supervisa (creador, responsable y supervisor de la
-ubicación), con los roles y las ubicaciones del usuario mockeados.
-Specs operaciones-002, "Visibilidad" y "Supervisor".
+ubicación, con su permiso y sus áreas), quién puede escribir y con qué credencial se leen los
+catálogos, con los roles y las ubicaciones del usuario mockeados.
+Specs operaciones-002, "Visibilidad", "Supervisor" y paso 13.
 """
 
 import pytest
 
 from ..data.tareas_data import (
+    AREA,
     CREADOR_ID,
+    EMPLEADO_NUEVO,
+    ESTATUS,
     EXTRANO_ID,
     FORM_TAREAS,
     ID_TAREA,
+    JUSTIFICACION,
+    MANANA,
+    MOTIVO_DESCARTE,
+    MOTIVO_ESPERA,
+    OTRA_AREA,
     OTRA_UBICACION,
+    PUEDE_COMENTAR,
+    RELACIONES,
     RESPONSABLE_ID,
     SUPERVISOR_ID,
     UBICACION,
+    VERSION,
 )
-from .helpers import mongo, quien, tarea
+from .helpers import (
+    SOLO_LECTURA,
+    con_areas,
+    escritura,
+    leer,
+    leer_de_la_base,
+    mongo,
+    quien,
+    rechaza,
+    reloj,
+    tarea,
+)
 
 pytestmark = pytest.mark.back("sanic")
 
-CREADOR = {"creator": True, "executor": False, "supervisor": False}
-EJECUTOR = {"creator": False, "executor": True, "supervisor": False}
-SUPERVISOR = {"creator": False, "executor": False, "supervisor": True}
-NADIE = {"creator": False, "executor": False, "supervisor": False}
+CREADOR = {"creator": True, "executor": False, "supervisor": False, "viewer": False}
+EJECUTOR = {"creator": False, "executor": True, "supervisor": False, "viewer": False}
+SUPERVISOR = {"creator": False, "executor": False, "supervisor": True, "viewer": False}
+VISOR = {"creator": False, "executor": False, "supervisor": False, "viewer": True}
+NADIE = {"creator": False, "executor": False, "supervisor": False, "viewer": False}
+
+
+def supervisor_de(alcance):
+    """Un supervisor que no es creador ni responsable de la tarea, con ese alcance
+    ({ubicación: {"write": bool, "areas": None | [...]}})."""
+    return quien(user_id=SUPERVISOR_ID, supervisor=True, ubicaciones=(), alcance=alcance)
 
 
 @pytest.mark.unit
-@pytest.mark.target("_relation")
+@pytest.mark.target("_relation", "_supervision")
 @pytest.mark.parametrize(
     "actor,registro,esperado",
     [
@@ -40,31 +70,84 @@ NADIE = {"creator": False, "executor": False, "supervisor": False}
         (quien(user_id=SUPERVISOR_ID, supervisor=True), {"ubicacion": ""}, NADIE),
         (quien(user_id=SUPERVISOR_ID, supervisor=False), {}, NADIE),
         (quien(user_id=EXTRANO_ID), {}, NADIE),
+        (supervisor_de({UBICACION: SOLO_LECTURA}), {}, VISOR),
+        (quien(user_id=CREADOR_ID, supervisor=True, ubicaciones=(), alcance={UBICACION: SOLO_LECTURA}),
+         {}, {**CREADOR, "viewer": True}),
+        (supervisor_de({UBICACION: con_areas(AREA)}), {"area": AREA}, SUPERVISOR),
+        (supervisor_de({UBICACION: con_areas(AREA)}), {"area": OTRA_AREA}, NADIE),
+        (supervisor_de({UBICACION: con_areas(AREA)}), {}, NADIE),
+        (supervisor_de({UBICACION: con_areas(AREA, escritura=False)}), {"area": AREA}, VISOR),
+        (supervisor_de({UBICACION: con_areas()}), {"area": AREA}, NADIE),
+        (quien(user_id=CREADOR_ID, supervisor=True, ubicaciones=(), alcance={UBICACION: con_areas(AREA)}),
+         {"area": OTRA_AREA}, CREADOR),
     ],
     ids=[
         "creador", "responsable", "creador-y-responsable", "supervisor-de-la-ubicacion",
         "supervisor-de-otra-ubicacion", "supervisor-y-tarea-sin-ubicacion",
         "ubicacion-suya-pero-no-es-supervisor", "tercero",
+        "supervisor-de-solo-lectura-solo-ve", "creador-y-supervisor-de-solo-lectura",
+        "areas-limitadas-tarea-en-su-area", "areas-limitadas-tarea-en-otra-area",
+        "areas-limitadas-tarea-sin-area", "areas-limitadas-y-solo-lectura-solo-ve",
+        "areas-limitadas-sin-ninguna", "creador-con-areas-limitadas-en-otra-area",
     ],
 )
-def test_la_relacion_con_la_tarea_sale_del_creador_el_responsable_y_las_ubicaciones_que_supervisa(
+def test_la_relacion_con_la_tarea_sale_del_creador_el_responsable_y_lo_que_supervisa(
     tareas, actor, registro, esperado
 ):
     """
-    Spec 002, "Visibilidad": quien llama ve la tarea como creador (created_by_id del registro),
-    como responsable (su Id de Usuario en el bloque Responsable) o como supervisor, y para serlo
-    tiene que serlo (rol supervisor) y que la ubicación de la tarea sea una de las suyas. Un
-    supervisor de otra ubicación, o de una tarea sin ubicación, no es supervisor de ella.
+    Spec 002, "Visibilidad" y "Supervisor": quien llama ve la tarea como creador (created_by_id
+    del registro), como responsable (su Id de Usuario en el bloque Responsable) o como supervisor.
+    Para serlo tiene que tener el rol de supervisor y que la ubicación de la tarea sea una de las
+    suyas; si en esa ubicación solo tiene permiso de lectura la supervisa solo para verla (viewer),
+    y si tiene áreas limitadas solo supervisa las tareas de esas áreas (una tarea sin área solo
+    entra en las ubicaciones sin límite de áreas). Ser creador o responsable no depende de nada de
+    eso.
 
     Por qué importa: de esta relación salen el 403, los botones del panel y qué puede descartar
-    cada quien; un supervisor que ve (o descarta) tareas de una ubicación ajena rompe el
-    aislamiento entre plantas.
+    cada quien; un supervisor que ve (o descarta) tareas de una ubicación o un área ajena, o que
+    cambia donde solo puede leer, rompe el aislamiento entre plantas y áreas.
     """
     assert tareas._relation(tarea(tareas, "asignada", **registro), actor) == esperado
 
 
 @pytest.mark.unit
-@pytest.mark.target("_actor", "_supervisor_roles")
+@pytest.mark.target("_scope")
+@pytest.mark.parametrize(
+    "permiso,esperado",
+    [
+        ({"escritura": True, "sin_limite": True, "areas": []}, {"write": True, "areas": None}),
+        ({"escritura": True, "sin_limite": False, "areas": [AREA, OTRA_AREA]},
+         {"write": True, "areas": [AREA, OTRA_AREA]}),
+        ({"escritura": False, "sin_limite": True, "areas": []}, {"write": False, "areas": None}),
+        ({"escritura": False, "sin_limite": False, "areas": [AREA]}, {"write": False, "areas": [AREA]}),
+        ({"escritura": True, "sin_limite": True, "areas": [AREA]}, {"write": True, "areas": None}),
+        ({}, {"write": False, "areas": []}),
+    ],
+    ids=[
+        "escritura-y-toda-la-ubicacion", "escritura-y-areas-limitadas", "solo-lectura-y-toda-la-ubicacion",
+        "solo-lectura-y-areas-limitadas", "un-renglon-sin-area-gana-sobre-las-areas",
+        "permiso-que-no-se-entiende-es-lo-mas-estricto",
+    ],
+)
+def test_el_alcance_de_cada_ubicacion_sale_del_permiso_y_las_areas_que_entrega_employee(
+    tareas, permiso, esperado
+):
+    """
+    Spec 002, "Supervisor": de cada ubicación de su registro en Configuración de áreas y empleados
+    salen dos límites, tal como los entrega get_ubicaciones_permitidas: `escritura` (falso solo si
+    todos sus renglones de la ubicación son de solo lectura) y `sin_limite`/`areas` (un renglón
+    sin área da toda la ubicación; si no, solo las áreas de sus renglones). Un permiso que no se
+    entiende se toma por lo más estricto: sin escritura y sin ninguna área.
+
+    Por qué importa: es la traducción de lo que configuró la cuenta a lo que Tareas hace cumplir;
+    si `sin_limite` no ganara, un supervisor con un renglón de toda la ubicación vería menos de
+    lo que le tocó, y si un permiso raro se leyera de más, un lector podría escribir.
+    """
+    assert tareas._scope({UBICACION: permiso}) == {UBICACION: esperado}
+
+
+@pytest.mark.unit
+@pytest.mark.target("_actor", "_supervisor_roles", "_scope")
 @pytest.mark.parametrize(
     "roles,es_admin,roles_configurados,es_supervisor",
     [
@@ -91,12 +174,16 @@ def test_es_supervisor_quien_tiene_un_rol_marcado_en_la_configuracion_o_un_rol_a
     y empleados, alguno de los roles de "Roles supervisores" de Configuración de Tareas (se
     comparan sin acentos ni mayúsculas), o un rol administrativo aunque su rol no esté en la
     configuración. Sin configuración nadie es supervisor, salvo un administrador. Sus ubicaciones
-    salen de ese mismo registro y se regresan ordenadas.
+    salen de ese mismo registro y se regresan ordenadas, cada una con su alcance (permiso y áreas).
 
     Por qué importa: la configuración es lo que la cuenta controla; si el rol no se reconoce
     (acentos, mayúsculas) nadie puede descartar, y si se reconociera de más, cualquiera podría.
     """
-    mocker.patch.object(tareas.Employee, "get_ubicaciones_permitidas", return_value={UBICACION, OTRA_UBICACION})
+    mocker.patch.object(tareas.Employee, "get_ubicaciones_permitidas", return_value={
+        UBICACION: {"areas": [], "areas_default": [], "sin_limite": True, "es_default": True, "escritura": True},
+        OTRA_UBICACION: {"areas": [AREA], "areas_default": [], "sin_limite": False, "es_default": False,
+                         "escritura": False},
+    })
     mocker.patch.object(tareas.Employee, "get_roles_usuario", return_value=roles)
     mocker.patch.object(tareas.Employee, "es_rol_administrativo", return_value=es_admin)
     mongo(tareas, roles_supervisores=roles_configurados)
@@ -107,6 +194,10 @@ def test_es_supervisor_quien_tiene_un_rol_marcado_en_la_configuracion_o_un_rol_a
     assert actor["is_admin"] is es_admin
     assert actor["user_id"] == CREADOR_ID
     assert actor["locations"] == sorted([UBICACION, OTRA_UBICACION])
+    assert actor["scope"] == {
+        UBICACION: {"write": True, "areas": None},
+        OTRA_UBICACION: {"write": False, "areas": [AREA]},
+    }
 
 
 @pytest.mark.unit
@@ -117,15 +208,16 @@ def test_es_supervisor_quien_tiene_un_rol_marcado_en_la_configuracion_o_un_rol_a
         (quien(user_id=CREADOR_ID), CREADOR),
         (quien(user_id=RESPONSABLE_ID), EJECUTOR),
         (quien(user_id=SUPERVISOR_ID, supervisor=True), SUPERVISOR),
+        (supervisor_de({UBICACION: SOLO_LECTURA}), VISOR),
     ],
-    ids=["creador", "responsable", "supervisor"],
+    ids=["creador", "responsable", "supervisor", "supervisor-de-solo-lectura"],
 )
 def test_el_creador_el_responsable_y_el_supervisor_leen_la_tarea_con_su_relacion(tareas, mocker, actor, esperado):
     """
     _get_record es lo primero que hace toda lectura y toda acción: regresa el registro, quien
     llama y en qué calidad lo ve, para que las acciones decidan con eso. El creador, el
-    responsable y el supervisor de la ubicación la leen; (un tercero recibe 403: ver
-    test_unit_transiciones).
+    responsable y el supervisor de la ubicación la leen, y también el supervisor de solo lectura
+    (que solo la ve); un tercero recibe 403 (ver test_unit_transiciones).
 
     Por qué importa: si la relación llega mal, el panel muestra (o esconde) botones que no tocan.
     """
@@ -141,7 +233,7 @@ def test_el_creador_el_responsable_y_el_supervisor_leen_la_tarea_con_su_relacion
 
 
 @pytest.mark.unit
-@pytest.mark.target("_visible_match")
+@pytest.mark.target("_visible_match", "_supervised_clauses")
 def test_las_tareas_que_ve_cada_quien_salen_de_las_suyas_y_las_de_las_ubicaciones_que_supervisa(tareas):
     """
     Spec 002, "Visibilidad" en la lista: se ven las tareas que la persona creó (created_by_id) y
@@ -164,3 +256,197 @@ def test_las_tareas_que_ve_cada_quien_salen_de_las_suyas_y_las_de_las_ubicacione
         quien(user_id=SUPERVISOR_ID, supervisor=True, ubicaciones=()),
     ):
         assert tareas._visible_match(actor)["$or"] == suyas
+
+
+@pytest.mark.unit
+@pytest.mark.target("_visible_match", "_supervised_clauses")
+def test_un_supervisor_con_areas_limitadas_ve_de_esa_ubicacion_solo_las_de_sus_areas(tareas):
+    """
+    Spec 002, "Supervisor": en una ubicación con áreas limitadas el supervisor ve solo las tareas
+    de esas áreas (y una tarea sin área no entra); en las ubicaciones sin límite, todas, y con
+    permiso de solo lectura también ve (el permiso limita lo que cambia, no lo que lee). Una
+    ubicación sin ninguna área no aporta nada.
+
+    Por qué importa: es el filtro de Mongo de toda lista; si las áreas no se acotan, un supervisor
+    de un área ve (y, con acciones, descarta) tareas de todo el edificio.
+    """
+    loc, area = tareas._loc_path(), tareas._area_path()
+    suyas = [{"created_by_id": SUPERVISOR_ID}, {tareas._executor_path(): SUPERVISOR_ID}]
+    actor = quien(
+        user_id=SUPERVISOR_ID, supervisor=True, ubicaciones=(UBICACION,),
+        alcance={
+            OTRA_UBICACION: con_areas(OTRA_AREA, AREA, escritura=False),
+            "Planta Guadalajara": SOLO_LECTURA,
+            "Planta Saltillo": con_areas(),
+        },
+    )
+
+    assert tareas._visible_match(actor)["$or"] == suyas + [
+        {loc: {"$in": ["Planta Guadalajara", UBICACION]}},
+        {loc: OTRA_UBICACION, area: {"$in": [OTRA_AREA, AREA]}},
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_can", "_acts")
+@pytest.mark.parametrize("relacion", list(PUEDE_COMENTAR))
+def test_comentar_lo_puede_quien_actua_sobre_la_tarea_en_cualquier_estatus_y_quien_solo_ve_no(tareas, relacion):
+    """
+    Spec 002, "Quién puede hacer qué": comentar lo pueden el creador, el responsable y el
+    supervisor con escritura, también en una tarea cerrada (un comentario no cambia su estatus);
+    el supervisor de solo lectura y un tercero no. `can.comment` es lo que el panel usa para
+    mostrar u ocultar el cuadro de comentarios.
+
+    Por qué importa: un cuadro de comentarios que siempre se rechaza con 403 es una pantalla
+    rota para quien solo tiene permiso de lectura.
+    """
+    for estatus in ESTATUS:
+        assert tareas._can(estatus, RELACIONES[relacion])["comment"] is PUEDE_COMENTAR[relacion], estatus
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_tarea", "_can", "_detail")
+def test_el_supervisor_de_solo_lectura_ve_la_tarea_pero_su_can_va_todo_en_falso(tareas, mocker):
+    """
+    Spec 002, "Supervisor": quien supervisa una ubicación solo con permiso de lectura abre la
+    tarea (get_tarea responde) pero ninguna acción, ni editar ni comentar, le sale en `can`.
+
+    Por qué importa: el panel pinta solo lo que `can` permite; si un lector recibiera una acción
+    en true, la vería (y el backend la rechazaría con 403).
+    """
+    leer(tareas, mocker, tarea(tareas, "asignada"), supervisor_de({UBICACION: SOLO_LECTURA}))
+
+    can = tareas.get_tarea(id=ID_TAREA)["tarea"]["can"]
+
+    assert set(can) == {"start", "pause", "resume", "complete", "discard", "reassign", "edit", "comment"}
+    assert not any(can.values()), can
+
+
+ESCRITURAS = {
+    "start_tarea": {},
+    "pause_tarea": {"wait_reason": MOTIVO_ESPERA, "next_review": MANANA},
+    "resume_tarea": {},
+    "complete_tarea": {},
+    "discard_tarea": {"discard_reason": MOTIVO_DESCARTE, "justification": JUSTIFICACION},
+    "reassign_tarea": {"responsible": RESPONSABLE_ID},
+    "update_tarea": {"title": "Otro título"},
+    "add_comment": {"text": "Revisado en sitio"},
+}
+
+
+@pytest.mark.unit
+@pytest.mark.target("_get_record", "_guard", "start_tarea", "pause_tarea", "resume_tarea", "complete_tarea",
+                    "discard_tarea", "reassign_tarea", "update_tarea", "add_comment")
+@pytest.mark.parametrize("metodo", list(ESCRITURAS))
+def test_un_supervisor_de_solo_lectura_recibe_403_en_toda_escritura_y_no_cambia_nada(tareas, mocker, metodo):
+    """
+    Spec 002, "Supervisor": quien supervisa una ubicación solo con permiso de lectura ve sus
+    tareas, pero iniciar, pausar, reanudar, completar, descartar, reasignar, editar y comentar se
+    rechazan con 403 ("solo lectura") antes de revisar versión, estatus o datos, y sin escribir.
+
+    Por qué importa: _patch escribe con el JWT de la cuenta, así que este rechazo es lo único que
+    separa a quien solo lee de quien cambia; un método de escritura que se le escape deja a un
+    lector cambiar tareas. Esta prueba recorre todos con el camino real de _get_record.
+    """
+    parche = escritura(tareas, mocker)
+    reloj(tareas, mocker)
+    leer_de_la_base(tareas, mocker, tarea(tareas, "en_progreso"), supervisor_de({UBICACION: SOLO_LECTURA}))
+
+    with rechaza(403, "solo lectura"):
+        getattr(tareas, metodo)(id=ID_TAREA, updated_at=VERSION, **ESCRITURAS[metodo])
+
+    parche.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("_get_record", "_guard", "_not_supervisor", "start_tarea", "discard_tarea")
+def test_el_creador_que_es_supervisor_de_solo_lectura_cambia_lo_suyo_pero_no_descarta(tareas, mocker):
+    """
+    Spec 002, "Supervisor": si quien solo lee la ubicación es además el creador de la tarea, esa
+    relación sigue valiendo: puede iniciarla como cualquier creador. Descartar sigue siendo del
+    supervisor con escritura, y el mensaje dice que es por el permiso de solo lectura.
+
+    Por qué importa: un permiso de lectura no le quita a nadie lo que ya hizo suyo, pero tampoco
+    le da por la puerta de atrás el poder de descartar.
+    """
+    parche = escritura(tareas, mocker, roles_supervisores=("Supervisor de Seguridad",))
+    reloj(tareas, mocker)
+    actor = quien(user_id=CREADOR_ID, supervisor=True, ubicaciones=(), alcance={UBICACION: SOLO_LECTURA})
+    leer_de_la_base(tareas, mocker, tarea(tareas, "asignada"), actor, roles_supervisores=("Supervisor de Seguridad",))
+
+    tareas.start_tarea(id=ID_TAREA, updated_at=VERSION)
+    parche.assert_called_once()
+
+    parche.reset_mock()
+    with rechaza(403, "es de solo lectura: no puedes descartarla"):
+        tareas.discard_tarea(id=ID_TAREA, updated_at=VERSION, discard_reason=MOTIVO_DESCARTE,
+                             justification=JUSTIFICACION)
+    parche.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("_may_use_account_jwt")
+@pytest.mark.parametrize(
+    "con_key,es_admin,esperado",
+    [(True, False, True), (False, True, True), (False, False, False)],
+    ids=["tiene-la-key", "es-administrador-sin-key", "ni-key-ni-administrador"],
+)
+def test_la_credencial_de_la_cuenta_solo_se_presta_a_quien_tiene_la_key_o_es_administrador(
+    tareas, mocker, con_key, es_admin, esperado
+):
+    """
+    Spec 002, paso 13: Tareas lee los catálogos Empleados y Especialidades con la credencial de la
+    cuenta, y solo en nombre de quien tiene la key `operaciones` o es administrador.
+
+    Por qué importa: esa credencial ve lo que el usuario no tiene compartido; prestarla a
+    cualquiera que llegue a la ruta le entregaría el directorio de empleados de la cuenta.
+    """
+    mocker.patch.object(tareas, "_users_with_key", return_value={CREADOR_ID} if con_key else {RESPONSABLE_ID})
+    mocker.patch.object(tareas.Employee, "get_roles_usuario", return_value=["Rol"])
+    mocker.patch.object(tareas.Employee, "es_rol_administrativo", return_value=es_admin)
+
+    assert type(tareas)._may_use_account_jwt(tareas) is esperado
+
+
+@pytest.mark.unit
+@pytest.mark.target("_catalog_rows")
+@pytest.mark.parametrize("permitido", [True, False], ids=["con-key-o-administrador", "sin-key"])
+def test_los_catalogos_se_leen_con_la_credencial_de_la_cuenta_solo_si_se_permite(tareas, permitido):
+    """
+    Spec 002, paso 13: quien puede usar la credencial de la cuenta lee el catálogo con ella
+    (jwt_settings_key de la cuenta); quien no, lee con su propio JWT (sin ese argumento) y la
+    plataforma decide qué ve. Una respuesta que no es una lista (error del catálogo) es vacía.
+
+    Por qué importa: es el único punto por el que Tareas lee empleados y especialidades.
+    """
+    tareas._may_use_account_jwt.return_value = permitido
+    tareas.lkf_api.search_catalog.return_value = [{"fila": 1}]
+
+    assert tareas._catalog_rows(7, 50) == [{"fila": 1}]
+
+    args, kwargs = tareas.lkf_api.search_catalog.call_args
+    assert args[0] == 7
+    assert kwargs.get("jwt_settings_key") == (tareas.JWT_CUENTA if permitido else None)
+
+    tareas.lkf_api.search_catalog.return_value = {"error": "sin acceso", "status_code": 403}
+    assert tareas._catalog_rows(7, 50) == []
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_tarea_options")
+def test_las_opciones_ofrecen_de_cada_empleado_solo_su_id_y_su_nombre(tareas, mocker):
+    """
+    Spec 002, paso 13: get_tarea_options regresa los empleados con la key como {user_id, name}.
+    El correo se queda fuera: ninguna pantalla lo pide.
+
+    Por qué importa: lo que sale por una opción que cualquiera con la ruta puede llamar es lo
+    mínimo que el selector necesita.
+    """
+    mocker.patch.object(tareas, "_actor", return_value=quien(supervisor=True))
+    mocker.patch.object(tareas.Location, "get_areas_por_uso", return_value={UBICACION: [AREA]})
+    mocker.patch.object(tareas, "_employees", return_value=[EMPLEADO_NUEVO])
+    mocker.patch.object(tareas, "_specialties", return_value=["Eléctrico"])
+
+    opciones = tareas.get_tarea_options()
+
+    assert opciones["users"] == [{"user_id": EMPLEADO_NUEVO["user_id"], "name": EMPLEADO_NUEVO["name"]}]

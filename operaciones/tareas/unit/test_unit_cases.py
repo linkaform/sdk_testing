@@ -35,17 +35,19 @@ from ..data.tareas_data import (
     RESPONSABLE_NOMBRE,
     SUPERVISOR_ID,
     TRANSICIONES_VALIDAS,
+    UBICACION,
     VERSION,
     VERSION_VIEJA,
 )
-from .helpers import escritura, guardado, leer, mongo, quien, rechaza, reloj, renglones, tarea
+from .helpers import SOLO_LECTURA, escritura, guardado, leer, mongo, quien, rechaza, reloj, renglones, tarea
 
 pytestmark = pytest.mark.back("sanic")
 
 C10_TRIGGERS = [
-    "_can", "_check_version", "_guard", "_not_supervisor", "_relation", "_save", "_seconds_since",
-    "_valid_evidences", "_valid_review", "add_comment", "complete_tarea", "create_tarea",
-    "discard_tarea", "pause_tarea", "reassign_tarea", "resume_tarea", "start_tarea", "update_tarea",
+    "_acts", "_can", "_check_version", "_get_record", "_guard", "_not_supervisor", "_relation", "_save",
+    "_scope", "_seconds_since", "_supervision", "_valid_evidences", "_valid_review", "add_comment",
+    "complete_tarea", "create_tarea", "discard_tarea", "pause_tarea", "reassign_tarea", "resume_tarea",
+    "start_tarea", "update_tarea",
 ]
 
 # Acción del panel -> método del servicio.
@@ -114,8 +116,9 @@ def test_solo_el_supervisor_de_la_ubicacion_puede_descartar_y_los_demas_reciben_
     """
     Spec 002, "Descartar": solo lo hace un supervisor de la ubicación de la tarea. El creador y el
     responsable reciben 403 aunque la tarea esté en un estatus que sí la admite; un supervisor de
-    OTRA ubicación tampoco puede; el de la ubicación de la tarea sí. Si la cuenta no configuró
-    roles supervisores, el mensaje lo dice.
+    OTRA ubicación tampoco puede, ni uno con permiso de solo lectura en la ubicación de la tarea;
+    el de la ubicación de la tarea, con escritura, sí. Si la cuenta no configuró roles
+    supervisores, el mensaje lo dice.
 
     Por qué importa: descartar cierra la tarea para siempre sin pasar por el responsable; si
     cualquiera puede hacerlo, se pierde trabajo y el supervisor ya no controla qué se cancela.
@@ -137,6 +140,11 @@ def test_solo_el_supervisor_de_la_ubicacion_puede_descartar_y_los_demas_reciben_
         tareas.discard_tarea(id=ID_TAREA, updated_at=VERSION, **datos)
     leer(tareas, mocker, registro, quien(user_id=SUPERVISOR_ID, supervisor=True, ubicaciones=(OTRA_UBICACION,)))
     with rechaza(403, "Solo un supervisor de la ubicación de la tarea"):
+        tareas.discard_tarea(id=ID_TAREA, updated_at=VERSION, **datos)
+    # Supervisa la ubicación de la tarea, pero con permiso de solo lectura: la ve y no la descarta.
+    leer(tareas, mocker, registro, quien(user_id=SUPERVISOR_ID, supervisor=True, ubicaciones=(),
+                                          alcance={UBICACION: SOLO_LECTURA}))
+    with rechaza(403, "solo lectura"):
         tareas.discard_tarea(id=ID_TAREA, updated_at=VERSION, **datos)
     parche.assert_not_called()
 

@@ -37,6 +37,8 @@ SUPERVISOR_ID = 20001
 EXTRANO_ID = 99999
 UBICACION = "Planta Monterrey"
 OTRA_UBICACION = "Planta Durango"
+AREA = "Andén 1"
+OTRA_AREA = "Cuarto de bombas"
 ID_TAREA = "6b1c2f044227bcc2a6b59656"
 
 # Versión de la tarea: lo que Mongo guarda (UTC, milisegundos) y lo que get_tarea regresa y el
@@ -81,19 +83,30 @@ TRANSICIONES_INVALIDAS = [
 ]
 
 # Tabla "Quién puede hacer qué" de la spec: acciones de cada relación con la tarea. Un tercero
-# (ni creador, ni responsable, ni supervisor de la ubicación) no puede nada.
+# (ni creador, ni responsable, ni supervisor de la ubicación) no puede nada, y quien solo la ve
+# (supervisor con permiso de solo lectura) tampoco.
 ACCIONES_DEL_QUE_ENTRA = {"start", "pause", "resume", "complete", "reassign", "edit"}
 PERMISOS = {
     "creador": ACCIONES_DEL_QUE_ENTRA,
     "ejecutor": ACCIONES_DEL_QUE_ENTRA,
     "supervisor": ACCIONES_DEL_QUE_ENTRA | {"discard"},
+    "supervisor_solo_lectura": set(),
     "tercero": set(),
 }
 RELACIONES = {
-    "creador": {"creator": True, "executor": False, "supervisor": False},
-    "ejecutor": {"creator": False, "executor": True, "supervisor": False},
-    "supervisor": {"creator": False, "executor": False, "supervisor": True},
-    "tercero": {"creator": False, "executor": False, "supervisor": False},
+    "creador": {"creator": True, "executor": False, "supervisor": False, "viewer": False},
+    "ejecutor": {"creator": False, "executor": True, "supervisor": False, "viewer": False},
+    "supervisor": {"creator": False, "executor": False, "supervisor": True, "viewer": False},
+    "supervisor_solo_lectura": {"creator": False, "executor": False, "supervisor": False, "viewer": True},
+    "tercero": {"creator": False, "executor": False, "supervisor": False, "viewer": False},
+}
+# Quién puede comentar (`can.comment`), en cualquier estatus: quien actúa sobre la tarea.
+PUEDE_COMENTAR = {
+    "creador": True,
+    "ejecutor": True,
+    "supervisor": True,
+    "supervisor_solo_lectura": False,
+    "tercero": False,
 }
 # Un estatus en el que cada acción sí aplica, para probar quién la puede hacer sin que el
 # estatus la bloquee.
