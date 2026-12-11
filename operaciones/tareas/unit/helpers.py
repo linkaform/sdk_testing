@@ -1,0 +1,132 @@
+# coding: utf-8
+
+"""
+Armado de tareas, de quien llama y de lo que escribe cada acción para los unitarios de
+Tareas. Todo sale de los campos de la clase (Tareas.fields...) y nada toca red ni Mongo.
+"""
+
+import json
+from contextlib import contextmanager
+from datetime import datetime
+
+import pytest
+import pytz
+from bson import ObjectId
+
+from ..data.tareas_data import (
+    AHORA,
+    CREADOR_ID,
+    ID_TAREA,
+    RESPONSABLE_ID,
+    RESPONSABLE_NOMBRE,
+    UBICACION,
+    VERSION_GUARDADA,
+    VERSION_NUEVA,
+)
+
+ZONA = pytz.timezone("America/Monterrey")
+
+
+def ahora():
+    """El "ahora" fijo de las pruebas, en la zona del usuario."""
+    return ZONA.localize(datetime(*AHORA))
+
+
+def tarea(svc, estatus="asignada", *, creador=CREADOR_ID, responsable=RESPONSABLE_ID,
+          ubicacion=UBICACION, area=None, **campos):
+    """Registro de Mongo de una tarea, como lo leería _get_record. `campos` son campos del form
+    por su nombre en Tareas.fields (taken_at="2026-12-11 09:00:00", paused_seconds=600...)."""
+    f, e, p = svc.fields, svc.employee_fields, svc.place_fields
+    answers = {
+        f["status"]: estatus,
+        svc.emp_obj_id: {e["name"]: RESPONSABLE_NOMBRE, e["user_id"]: [responsable]},
+        svc.areas_obj_id: {p["location"]: ubicacion, **({p["area"]: area} if area else {})},
+    }
+    answers.update({f[nombre]: valor for nombre, valor in campos.items()})
+    return {
+        "_id": ObjectId(ID_TAREA),
+        "folio": "TA-00001",
+        "created_by_id": creador,
+        "updated_at": datetime(*VERSION_GUARDADA),
+        "answers": answers,
+    }
+
+
+def quien(*, user_id=CREADOR_ID, supervisor=False, admin=False, ubicaciones=(UBICACION,)):
+    """Quien llama, como lo arma _actor."""
+    return {
+        "user_id": user_id,
+        "roles": [],
+        "is_admin": admin,
+        "is_supervisor": supervisor or admin,
+        "locations": sorted(ubicaciones),
+    }
+
+
+def leer(svc, mocker, registro, actor):
+    """`actor` lee `registro`; la relación sale de _relation, como en producción."""
+    rel = svc._relation(registro, actor)
+    return mocker.patch.object(svc, "_get_record", return_value=(registro, actor, rel))
+
+
+def reloj(svc, mocker):
+    """Congela _now en AHORA para que las duraciones y las fechas sean deterministas."""
+    return mocker.patch.object(svc, "_now", return_value=ahora())
+
+
+def mongo(svc, roles_supervisores=()):
+    """cr.find_one de la base: la configuración de Tareas (con esos roles supervisores, o sin
+    registro si no hay ninguno) y, para cualquier otra búsqueda, la versión nueva de la tarea
+    que lee _saved."""
+    config = None
+    if roles_supervisores:
+        config = {"answers": {svc.CONFIG_ROLES_GROUP: [
+            {svc.roles_obj_id: {svc.ROL_FIELD: [rol]}} for rol in roles_supervisores
+        ]}}
+
+    def find_one(filtro, *args, **kwargs):
+        if filtro.get("form_id") == svc.config_form:
+            return config
+        return {"updated_at": datetime(*VERSION_NUEVA)}
+
+    svc.cr.find_one.side_effect = find_one
+
+
+def escritura(svc, mocker, roles_supervisores=()):
+    """Intercepta lo que una acción guarda: regresa el mock de _patch (que en producción manda
+    el registro completo a LinkaForm). Deja lista la base con mongo()."""
+    mongo(svc, roles_supervisores)
+    return mocker.patch.object(svc, "_patch")
+
+
+def guardado(parche):
+    """(answers, remove) con los que la acción llamó a _patch."""
+    args, kwargs = parche.call_args
+    return args[1], list(kwargs.get("remove", ()))
+
+
+def renglones(svc, answers, previos=0):
+    """Renglones nuevos del grupo Comentarios de lo guardado: evento, tipo, texto y detalle."""
+    f = svc.fields
+    out = []
+    for fila in answers[f["comments"]][previos:]:
+        detalle = fila.get(f["comment_detail"])
+        out.append({
+            "evento": fila.get(f["comment_event"]),
+            "tipo": fila.get(f["comment_type"]),
+            "texto": fila.get(f["comment_text"]),
+            "detalle": json.loads(detalle) if detalle else None,
+        })
+    return out
+
+
+@contextmanager
+def rechaza(status_code, texto=None):
+    """El servicio rechaza con ese código (y, si se pide, con ese texto en el mensaje).
+    LKFException levanta un Exception cuyo texto es el JSON {"exception": {...}}."""
+    with pytest.raises(Exception) as err:
+        yield
+    info = json.loads(str(err.value))["exception"]
+    assert info["status_code"] == status_code, info
+    if texto:
+        assert texto in info["msg"][0], info["msg"]
