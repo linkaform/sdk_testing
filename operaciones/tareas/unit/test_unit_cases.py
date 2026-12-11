@@ -44,10 +44,10 @@ from .helpers import SOLO_LECTURA, escritura, guardado, leer, mongo, quien, rech
 pytestmark = pytest.mark.back("sanic")
 
 C10_TRIGGERS = [
-    "_acts", "_can", "_check_version", "_get_record", "_guard", "_not_supervisor", "_relation", "_save",
-    "_scope", "_seconds_since", "_supervision", "_valid_evidences", "_valid_review", "add_comment",
-    "complete_tarea", "create_tarea", "discard_tarea", "pause_tarea", "reassign_tarea", "resume_tarea",
-    "start_tarea", "update_tarea",
+    "_acts", "_can", "_check_version", "_config_roles", "_get_record", "_guard", "_not_supervisor",
+    "_relation", "_save", "_scope", "_seconds_since", "_supervision", "_valid_evidences", "_valid_review",
+    "add_comment", "complete_tarea", "create_tarea", "discard_tarea", "pause_tarea", "reassign_tarea",
+    "resume_tarea", "start_tarea", "update_tarea",
 ]
 
 # Acción del panel -> método del servicio.

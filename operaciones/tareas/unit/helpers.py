@@ -105,15 +105,16 @@ def reloj(svc, mocker):
     return mocker.patch.object(svc, "_now", return_value=ahora())
 
 
-def mongo(svc, roles_supervisores=()):
-    """cr.find_one de la base: la configuración de Tareas (con esos roles supervisores, o sin
-    registro si no hay ninguno) y, para cualquier otra búsqueda, la versión nueva de la tarea
-    que lee _saved."""
+def mongo(svc, roles_supervisores=(), roles_administradores=()):
+    """cr.find_one de la base: la configuración de Tareas (con esos roles supervisores y esos
+    administradores, que son renglones con Administrador = Sí, o sin registro si no hay ninguno) y,
+    para cualquier otra búsqueda, la versión nueva de la tarea que lee _saved."""
     config = None
-    if roles_supervisores:
-        config = {"answers": {svc.CONFIG_ROLES_GROUP: [
-            {svc.roles_obj_id: {svc.ROL_FIELD: [rol]}} for rol in roles_supervisores
-        ]}}
+    filas = [{svc.roles_obj_id: {svc.ROL_FIELD: [rol]}} for rol in roles_supervisores]
+    filas += [{svc.roles_obj_id: {svc.ROL_FIELD: [rol]}, svc.ADMIN_FIELD: svc.ADMIN_YES}
+              for rol in roles_administradores]
+    if filas:
+        config = {"answers": {svc.CONFIG_ROLES_GROUP: filas}}
 
     def find_one(filtro, *args, **kwargs):
         if filtro.get("form_id") == svc.config_form:

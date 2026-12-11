@@ -3,7 +3,7 @@
 """Tareas: quién ve cada tarea y qué supervisa (creador, responsable y supervisor de la
 ubicación, con su permiso y sus áreas), quién puede escribir y con qué credencial se leen los
 catálogos, con los roles y las ubicaciones del usuario mockeados.
-Specs operaciones-002, "Visibilidad", "Supervisor" y paso 13.
+Specs operaciones-002, "Visibilidad", "Supervisor" y pasos 13 y 14.
 """
 
 import pytest
@@ -147,34 +147,92 @@ def test_el_alcance_de_cada_ubicacion_sale_del_permiso_y_las_areas_que_entrega_e
 
 
 @pytest.mark.unit
-@pytest.mark.target("_actor", "_supervisor_roles", "_scope")
+@pytest.mark.target("_scope")
 @pytest.mark.parametrize(
-    "roles,es_admin,roles_configurados,es_supervisor",
+    "permiso,esperado",
     [
-        (["Administrador"], True, (), True),
-        (["Supervisor de Seguridad"], False, ("Supervisor de Seguridad",), True),
-        (["SUPERVISOR de seguridad"], False, ("Supervisor de Seguridad",), True),
-        (["Supervisión"], False, ("Supervision",), True),
-        (["Guardia", "Supervisor de Seguridad"], False, ("Supervisor de Seguridad",), True),
-        (["Guardia"], False, ("Supervisor de Seguridad",), False),
-        (["Guardia"], False, (), False),
-        ([], False, ("Supervisor de Seguridad",), False),
+        ({"escritura": True, "sin_limite": False, "areas": [AREA]}, {"write": True, "areas": None}),
+        ({"escritura": False, "sin_limite": False, "areas": [AREA]}, {"write": False, "areas": None}),
+        ({"escritura": False, "sin_limite": True, "areas": []}, {"write": False, "areas": None}),
+        ({}, {"write": False, "areas": None}),
+    ],
+    ids=["con-areas-y-escritura", "con-areas-y-solo-lectura", "sin-limite-y-solo-lectura", "permiso-que-no-se-entiende"],
+)
+def test_el_alcance_del_administrador_no_tiene_limite_de_areas_y_conserva_el_permiso(tareas, permiso, esperado):
+    """
+    Spec 002, paso 14: para un administrador todas las ubicaciones de su registro quedan sin límite
+    de áreas (`areas` es None), pero el permiso de escritura sale de su registro igual que el de
+    cualquier supervisor (y lo que no se entiende es sin escritura).
+
+    Por qué importa: la exención es solo del límite de áreas; si arrastrara al permiso, un
+    administrador con una ubicación en solo lectura podría cambiar lo que la cuenta le prohibió.
+    """
+    assert tareas._scope({UBICACION: permiso}, all_areas=True) == {UBICACION: esperado}
+
+
+@pytest.mark.unit
+@pytest.mark.target("_config_roles")
+def test_la_configuracion_de_tareas_da_los_roles_supervisores_y_cuales_son_administradores(tareas):
+    """
+    Spec 002, "Supervisor" y paso 14: en Configuración de Tareas cada renglón de "Roles
+    supervisores" es un rol supervisor, y los que traen Administrador = Sí son además
+    administradores. Los nombres se comparan sin acentos ni mayúsculas; un renglón sin rol no
+    cuenta, uno con Administrador = No o sin ese campo (los que se capturaron antes de que
+    existiera) es solo supervisor, y sin registro no hay ninguno.
+
+    Por qué importa: es lo único que decide quién es administrador; si un renglón viejo contara como
+    administrador, o el nombre del rol se comparara mal, la exención de áreas llegaría a quien no debe.
+    """
+    config = {"answers": {tareas.CONFIG_ROLES_GROUP: [
+        {tareas.roles_obj_id: {tareas.ROL_FIELD: ["Gerente"]}, tareas.ADMIN_FIELD: "no"},
+        {tareas.roles_obj_id: {tareas.ROL_FIELD: ["Administración"]}, tareas.ADMIN_FIELD: "si"},
+        {tareas.roles_obj_id: {tareas.ROL_FIELD: ["Jefe de Turno"]}},
+        {tareas.roles_obj_id: {}},
+    ]}}
+    tareas.cr.find_one.side_effect = None
+    tareas.cr.find_one.return_value = config
+
+    assert tareas._config_roles() == ({"gerente", "administracion", "jefe de turno"}, {"administracion"})
+    assert tareas._supervisor_roles() == {"gerente", "administracion", "jefe de turno"}
+
+    mongo(tareas)
+    assert tareas._config_roles() == (set(), set())
+
+
+@pytest.mark.unit
+@pytest.mark.target("_actor", "_config_roles", "_scope")
+@pytest.mark.parametrize(
+    "roles,supervisores,administradores,es_admin,es_supervisor",
+    [
+        (["Admin"], (), ("Admin",), True, True),
+        (["ADMIN", "Guardia"], (), ("admin",), True, True),
+        (["Administrador"], ("Supervisor de Seguridad",), (), False, False),
+        (["Admin"], (), (), False, False),
+        (["Supervisor de Seguridad"], ("Supervisor de Seguridad",), (), False, True),
+        (["SUPERVISOR de seguridad"], ("Supervisor de Seguridad",), (), False, True),
+        (["Supervisión"], ("Supervision",), (), False, True),
+        (["Guardia", "Supervisor de Seguridad"], ("Supervisor de Seguridad",), (), False, True),
+        (["Guardia"], ("Supervisor de Seguridad",), (), False, False),
+        (["Guardia"], (), (), False, False),
+        ([], ("Supervisor de Seguridad",), (), False, False),
     ],
     ids=[
-        "administrador-sin-configuracion", "rol-configurado", "mayusculas-no-importan",
-        "acentos-no-importan", "uno-de-varios-roles", "rol-no-configurado",
-        "cuenta-sin-roles-supervisores", "usuario-sin-roles",
+        "rol-marcado-como-administrador", "administrador-sin-importar-mayusculas",
+        "rol-llamado-administrador-sin-marcar-no-cuenta", "sin-configuracion-ni-el-admin-por-nombre-es-supervisor",
+        "rol-supervisor", "mayusculas-no-importan", "acentos-no-importan", "uno-de-varios-roles",
+        "rol-no-configurado", "cuenta-sin-roles-supervisores", "usuario-sin-roles",
     ],
 )
-def test_es_supervisor_quien_tiene_un_rol_marcado_en_la_configuracion_o_un_rol_administrativo(
-    tareas, mocker, roles, es_admin, roles_configurados, es_supervisor
+def test_es_supervisor_quien_tiene_un_rol_de_la_configuracion_y_administrador_el_que_esta_marcado(
+    tareas, mocker, roles, supervisores, administradores, es_admin, es_supervisor
 ):
     """
-    Spec 002, "Supervisor": es supervisor quien tiene, en su registro de Configuración de áreas
-    y empleados, alguno de los roles de "Roles supervisores" de Configuración de Tareas (se
-    comparan sin acentos ni mayúsculas), o un rol administrativo aunque su rol no esté en la
-    configuración. Sin configuración nadie es supervisor, salvo un administrador. Sus ubicaciones
-    salen de ese mismo registro y se regresan ordenadas, cada una con su alcance (permiso y áreas).
+    Spec 002, "Supervisor" y paso 14: es supervisor quien tiene, en su registro de Configuración de
+    áreas y empleados, alguno de los roles de "Roles supervisores" de Configuración de Tareas, y
+    administrador quien tiene uno marcado con Administrador = Sí (que también es supervisor). Los
+    nombres se comparan sin acentos ni mayúsculas. El texto del nombre no cuenta: un rol llamado
+    "Administrador" que no está marcado es un rol más, y sin configuración nadie es supervisor.
+    Sus ubicaciones salen de ese mismo registro y se regresan ordenadas, cada una con su alcance.
 
     Por qué importa: la configuración es lo que la cuenta controla; si el rol no se reconoce
     (acentos, mayúsculas) nadie puede descartar, y si se reconociera de más, cualquiera podría.
@@ -185,8 +243,7 @@ def test_es_supervisor_quien_tiene_un_rol_marcado_en_la_configuracion_o_un_rol_a
                          "escritura": False},
     })
     mocker.patch.object(tareas.Employee, "get_roles_usuario", return_value=roles)
-    mocker.patch.object(tareas.Employee, "es_rol_administrativo", return_value=es_admin)
-    mongo(tareas, roles_supervisores=roles_configurados)
+    mongo(tareas, roles_supervisores=supervisores, roles_administradores=administradores)
 
     actor = tareas._actor()
 
@@ -196,8 +253,57 @@ def test_es_supervisor_quien_tiene_un_rol_marcado_en_la_configuracion_o_un_rol_a
     assert actor["locations"] == sorted([UBICACION, OTRA_UBICACION])
     assert actor["scope"] == {
         UBICACION: {"write": True, "areas": None},
-        OTRA_UBICACION: {"write": False, "areas": [AREA]},
+        OTRA_UBICACION: {"write": False, "areas": None if es_admin else [AREA]},
     }
+
+
+@pytest.mark.unit
+@pytest.mark.target("_actor", "_scope", "_supervision", "_relation")
+def test_el_administrador_supervisa_todas_las_areas_de_sus_ubicaciones_pero_no_pasa_sobre_el_solo_lectura(
+    tareas, mocker
+):
+    """
+    Spec 002, paso 14: a quien tiene un rol marcado como administrador no le aplica el límite de
+    áreas: supervisa y actúa en todas las áreas de sus ubicaciones, también en una tarea sin área.
+    El permiso de solo lectura de una ubicación sí le aplica (la ve, no la cambia), y sus
+    ubicaciones siguen siendo las de su registro. Un supervisor que no es administrador conserva
+    sus áreas.
+
+    Por qué importa: es la diferencia entre administrador y supervisor, y la que cuesta una
+    tarea ajena si se aplica de más: la exención es del límite de áreas, no del permiso.
+    """
+    mocker.patch.object(tareas.Employee, "get_ubicaciones_permitidas", return_value={
+        UBICACION: {"areas": [OTRA_AREA], "areas_default": [], "sin_limite": False, "es_default": False,
+                    "escritura": True},
+        OTRA_UBICACION: {"areas": [OTRA_AREA], "areas_default": [], "sin_limite": False, "es_default": False,
+                         "escritura": False},
+    })
+    mocker.patch.object(tareas.Employee, "get_roles_usuario", return_value=["Admin"])
+    tareas.user = {**tareas.user, "user_id": SUPERVISOR_ID}
+    en_su_area = tarea(tareas, "asignada", area=OTRA_AREA)
+    en_otra_area = tarea(tareas, "asignada", area=AREA)
+    sin_area = tarea(tareas, "asignada")
+    en_otra_ubicacion = tarea(tareas, "asignada", ubicacion="Planta Saltillo", area=AREA)
+    solo_lectura = tarea(tareas, "asignada", ubicacion=OTRA_UBICACION, area=AREA)
+
+    # Administrador: todas las áreas de las dos ubicaciones, con el permiso que tiene en cada una.
+    mongo(tareas, roles_supervisores=(), roles_administradores=("Admin",))
+    admin = tareas._actor()
+    assert admin["is_admin"] is True
+    assert admin["scope"] == {UBICACION: {"write": True, "areas": None}, OTRA_UBICACION: {"write": False, "areas": None}}
+    assert tareas._relation(en_su_area, admin) == SUPERVISOR
+    assert tareas._relation(en_otra_area, admin) == SUPERVISOR
+    assert tareas._relation(sin_area, admin) == SUPERVISOR
+    assert tareas._relation(solo_lectura, admin) == VISOR
+    assert tareas._relation(en_otra_ubicacion, admin) == NADIE
+
+    # El mismo rol como supervisor a secas: solo su área, y una tarea sin área no entra.
+    mongo(tareas, roles_supervisores=("Admin",), roles_administradores=())
+    supervisor = tareas._actor()
+    assert supervisor["is_admin"] is False and supervisor["is_supervisor"] is True
+    assert tareas._relation(en_su_area, supervisor) == SUPERVISOR
+    assert tareas._relation(en_otra_area, supervisor) == NADIE
+    assert tareas._relation(sin_area, supervisor) == NADIE
 
 
 @pytest.mark.unit
@@ -385,25 +491,37 @@ def test_el_creador_que_es_supervisor_de_solo_lectura_cambia_lo_suyo_pero_no_des
 
 
 @pytest.mark.unit
-@pytest.mark.target("_may_use_account_jwt")
+@pytest.mark.target("_may_use_account_jwt", "_config_roles")
 @pytest.mark.parametrize(
-    "con_key,es_admin,esperado",
-    [(True, False, True), (False, True, True), (False, False, False)],
-    ids=["tiene-la-key", "es-administrador-sin-key", "ni-key-ni-administrador"],
+    "con_key,roles,supervisores,administradores,esperado",
+    [
+        (True, ["Guardia"], (), (), True),
+        (False, ["Admin"], (), ("Admin",), True),
+        (False, ["Administrador"], (), ("Admin",), False),
+        (False, ["Gerente"], ("Gerente",), ("Admin",), False),
+        (False, ["Guardia"], (), ("Admin",), False),
+        (False, [], (), (), False),
+    ],
+    ids=[
+        "tiene-la-key", "administrador-marcado-sin-key", "rol-llamado-administrador-sin-marcar",
+        "supervisor-que-no-es-administrador", "ni-key-ni-administrador", "sin-roles",
+    ],
 )
 def test_la_credencial_de_la_cuenta_solo_se_presta_a_quien_tiene_la_key_o_es_administrador(
-    tareas, mocker, con_key, es_admin, esperado
+    tareas, mocker, con_key, roles, supervisores, administradores, esperado
 ):
     """
-    Spec 002, paso 13: Tareas lee los catálogos Empleados y Especialidades con la credencial de la
-    cuenta, y solo en nombre de quien tiene la key `operaciones` o es administrador.
+    Spec 002, pasos 13 y 14: Tareas lee los catálogos Empleados y Especialidades con la credencial
+    de la cuenta, y solo en nombre de quien tiene la key `operaciones` o es administrador, es
+    decir, tiene un rol que Configuración de Tareas marca con Administrador = Sí (no vale el texto
+    "admin" en el nombre del rol).
 
     Por qué importa: esa credencial ve lo que el usuario no tiene compartido; prestarla a
     cualquiera que llegue a la ruta le entregaría el directorio de empleados de la cuenta.
     """
     mocker.patch.object(tareas, "_users_with_key", return_value={CREADOR_ID} if con_key else {RESPONSABLE_ID})
-    mocker.patch.object(tareas.Employee, "get_roles_usuario", return_value=["Rol"])
-    mocker.patch.object(tareas.Employee, "es_rol_administrativo", return_value=es_admin)
+    mocker.patch.object(tareas.Employee, "get_roles_usuario", return_value=roles)
+    mongo(tareas, roles_supervisores=supervisores, roles_administradores=administradores)
 
     assert type(tareas)._may_use_account_jwt(tareas) is esperado
 
