@@ -105,16 +105,34 @@ def reloj(svc, mocker):
     return mocker.patch.object(svc, "_now", return_value=ahora())
 
 
-def mongo(svc, roles_supervisores=(), roles_administradores=()):
-    """cr.find_one de la base: la configuración de Tareas (con esos roles supervisores y esos
-    administradores, que son renglones con Administrador = Sí, o sin registro si no hay ninguno) y,
-    para cualquier otra búsqueda, la versión nueva de la tarea que lee _saved."""
+def renglon_de_tipo(svc, tipo):
+    """Renglón de "Tipos habilitados" de la configuración: {"tipo", "responsable" (user_id y name, o
+    None) y "prioridad" (o None)}, como lo guarda LinkaForm."""
+    e = svc.employee_fields
+    fila = {svc.CONFIG_TYPE_FIELD: tipo["tipo"]}
+    if tipo.get("responsable"):
+        fila[svc.emp_obj_id] = {e["name"]: tipo["responsable"]["name"], e["user_id"]: [tipo["responsable"]["user_id"]]}
+    if tipo.get("prioridad"):
+        fila[svc.CONFIG_PRIORITY_FIELD] = tipo["prioridad"]
+    return fila
+
+
+def mongo(svc, roles_supervisores=(), roles_administradores=(), tipos=()):
+    """cr.find_one de la base: la configuración de Tareas (con esos roles supervisores, esos
+    administradores, que son renglones con Administrador = Sí, y esos "Tipos habilitados", o sin
+    registro si no hay ninguno) y, para cualquier otra búsqueda, la versión nueva de la tarea que
+    lee _saved."""
     config = None
+    respuestas = {}
     filas = [{svc.roles_obj_id: {svc.ROL_FIELD: [rol]}} for rol in roles_supervisores]
     filas += [{svc.roles_obj_id: {svc.ROL_FIELD: [rol]}, svc.ADMIN_FIELD: svc.ADMIN_YES}
               for rol in roles_administradores]
     if filas:
-        config = {"answers": {svc.CONFIG_ROLES_GROUP: filas}}
+        respuestas[svc.CONFIG_ROLES_GROUP] = filas
+    if tipos:
+        respuestas[svc.CONFIG_TYPES_GROUP] = [renglon_de_tipo(svc, tipo) for tipo in tipos]
+    if respuestas:
+        config = {"answers": respuestas}
 
     def find_one(filtro, *args, **kwargs):
         if filtro.get("form_id") == svc.config_form:

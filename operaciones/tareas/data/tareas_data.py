@@ -130,3 +130,132 @@ FOTOS_CIERRE = [
 ]
 FOTO_SIN_HTTPS = [{"name": "cierre.png", "url": "http://servidor.local/cierre.png"}]
 EMPLEADO_NUEVO = {"user_id": 20002, "name": "Juan Escutia", "email": "juan@linkaform.com", "username": "juan"}
+
+# Lo que Tareas ofrecía antes de la spec 013 y no debe cambiar al sumar los tipos con campos
+# propios: los tipos base, las llaves de facet y las etiquetas de lo que edita update_tarea. Se
+# escribe aparte para que lo esperado no salga del código que se prueba.
+TIPOS_BASE = [("tarea", "Tarea"), ("correctiva", "Correctiva"), ("preventiva", "Preventiva")]
+FACETS_DE_SIEMPRE = (
+    "status", "priority", "responsible", "creator", "overdue", "folio", "title", "search",
+    "type", "location", "area", "specialty",
+)
+# Spec 013: la llave de filtro que suman los campos propios (el Estado busca en los tres estados).
+FACETS_PROPIOS = ("state",)
+ETIQUETAS_DE_EDICION = {
+    "title": "Título", "description": "Descripción", "root_cause": "Causa raíz", "type": "Tipo",
+    "priority": "Prioridad", "due_date": "Fecha compromiso", "location": "Ubicación", "area": "Área",
+    "specialty": "Especialidad", "photos": "Fotos", "evidences": "Evidencias",
+}
+
+# Spec 013: los 32 estados como vienen en el Excel del cliente (ya sin el " <<" del final), los
+# tipos de solicitud con su juego de campos y los campos propios de cada juego, con los tipos que
+# los exigen (en la forma todos son opcionales).
+ESTADOS_MX = [
+    "Aguascalientes", "Baja California", "Baja California Sur", "Campeche", "Chiapas", "Chihuahua",
+    "Ciudad de México", "Coahuila", "Colima", "Durango", "Estado de México", "Guanajuato",
+    "Guerrero", "Hidalgo", "Jalisco", "Michoacán", "Morelos", "Nayarit", "Nuevo León", "Oaxaca",
+    "Puebla", "Querétaro", "Quintana Roo", "San Luis Potosí", "Sinaloa", "Sonora", "Tabasco",
+    "Tamaulipas", "Tlaxcala", "Veracruz", "Yucatán", "Zacatecas",
+]
+MOTIVOS_DE_VIAJE = [("trabajo", "Trabajo"), ("personal", "Personal"), ("otro", "Otro")]
+TIPOS_DE_SOLICITUD = {
+    "investigacion": ("Investigación", "investigation"),
+    "otro": ("Otro", "investigation"),
+    "analisis_zona": ("Análisis de zona", "trip"),
+    "analisis_carretero": ("Análisis carretero", "trip"),
+}
+JUEGOS_DE_CAMPOS = {
+    "investigation": ["occurrence_state", "claim", "affected"],
+    "trip": ["origin_state", "destination_state", "trip_start", "trip_end", "trip_reason"],
+}
+OBLIGATORIOS_POR_CAMPO = {
+    "occurrence_state": {"investigacion"},
+    "claim": {"investigacion"},
+    "affected": set(),
+    "origin_state": {"analisis_zona", "analisis_carretero"},
+    "destination_state": {"analisis_zona", "analisis_carretero"},
+    "trip_start": {"analisis_zona", "analisis_carretero"},
+    "trip_end": {"analisis_zona", "analisis_carretero"},
+    "trip_reason": {"analisis_zona", "analisis_carretero"},
+}
+
+# Spec 013, las formas Tareas y Configuración de Tareas: de cada campo propio su tipo de campo y su
+# etiqueta en la forma, los siete valores de Tipo y las prioridades. Se escriben aparte de los XML y
+# de app.py para que ninguno de los dos sea la fuente de lo que se prueba.
+CAMPOS_PROPIOS_EN_LA_FORMA = {
+    "occurrence_state": ("select", "Estado de ocurrencia"),
+    "claim": ("text", "Siniestro"),
+    "affected": ("text", "Afectado"),
+    "origin_state": ("select", "Estado origen"),
+    "destination_state": ("select", "Estado destino"),
+    "trip_start": ("date", "Fecha inicio de viaje"),
+    "trip_end": ("date", "Fecha término de viaje"),
+    "trip_reason": ("radio", "Motivo de viaje"),
+}
+ARCHIVOS_DE_CIERRE_EN_LA_FORMA = ("closing_files", "files", "Archivos de cierre")
+TIPOS_EN_LA_FORMA = TIPOS_BASE + [(llave, etiqueta) for llave, (etiqueta, _) in TIPOS_DE_SOLICITUD.items()]
+PRIORIDADES = [("baja", "Baja"), ("media", "Media"), ("alta", "Alta"), ("critica", "Crítica")]
+
+# Spec 013, solicitudes de apoyo de Seguridad: el responsable por defecto de los tipos que habilita la
+# cuenta, lo que se habilita en Configuración de Tareas (la prioridad de Análisis carretero queda
+# vacía: Media) y una solicitud de cada tipo con el título y la prioridad que deben salir.
+RESPONSABLE_POR_DEFECTO = {"user_id": 20003, "name": "Elena Poniatowska", "email": "elena@linkaform.com",
+                           "username": "elena"}
+TIPOS_HABILITADOS = [
+    {"tipo": "investigacion", "responsable": RESPONSABLE_POR_DEFECTO, "prioridad": "alta"},
+    {"tipo": "otro", "responsable": RESPONSABLE_POR_DEFECTO, "prioridad": "baja"},
+    {"tipo": "analisis_zona", "responsable": RESPONSABLE_POR_DEFECTO, "prioridad": "media"},
+    {"tipo": "analisis_carretero", "responsable": RESPONSABLE_POR_DEFECTO},
+]
+SOLICITUDES = {
+    "investigacion": {
+        "datos": {
+            "description": "Se perdió una unidad con carga",
+            "extra": {"occurrence_state": "Nuevo León", "claim": "SIN-2026-114", "affected": "Transportes del Norte"},
+        },
+        "titulo": f"Investigación · SIN-2026-114 · {UBICACION}",
+        "prioridad": "alta",
+    },
+    "otro": {
+        "datos": {"description": "Apoyo con la revisión de un contrato", "extra": {"affected": "Proveedor Acme"}},
+        "titulo": f"Solicitud de apoyo · {UBICACION}",
+        "prioridad": "baja",
+    },
+    "analisis_zona": {
+        "datos": {
+            "description": "Revisar la zona antes del viaje del equipo",
+            "extra": {"origin_state": "Nuevo León", "destination_state": "Tamaulipas",
+                      "trip_start": "2026-12-20", "trip_end": "2026-12-22", "trip_reason": "trabajo"},
+        },
+        "titulo": "Análisis de zona · Nuevo León → Tamaulipas",
+        "prioridad": "media",
+    },
+    "analisis_carretero": {
+        "datos": {
+            "description": "Revisar la carretera de regreso",
+            "extra": {"origin_state": "Jalisco", "destination_state": "Nuevo León",
+                      "trip_start": "2026-12-22", "trip_end": "2026-12-23", "trip_reason": "personal"},
+        },
+        "titulo": "Análisis carretero · Jalisco → Nuevo León",
+        "prioridad": "media",
+    },
+}
+INFORME_DE_CIERRE = [
+    {"name": "informe.pdf", "url": "https://f001.backblazeb2.com/file/app-linkaform/informe.pdf"},
+]
+
+# Spec 013, "Permisos de una solicitud": lo que hace cada relación con una solicitud. Quien solo es el
+# creador (el solicitante, la oficina) únicamente edita (mientras está Asignada) y comenta; el resto de las
+# relaciones, igual que con una tarea.
+PERMISOS_DE_SOLICITUD = {**PERMISOS, "creador": {"edit"}}
+# Quien además de crearla la tiene a su cargo o la supervisa rige por esa relación.
+RELACIONES_DEL_CREADOR_QUE_ADEMAS_ATIENDE = {
+    "creador_y_responsable": {"creator": True, "executor": True, "supervisor": False, "viewer": False},
+    "creador_y_supervisor": {"creator": True, "executor": False, "supervisor": True, "viewer": False},
+    "creador_y_supervisor_de_solo_lectura": {"creator": True, "executor": False, "supervisor": False, "viewer": True},
+}
+PERMISOS_DEL_CREADOR_QUE_ADEMAS_ATIENDE = {
+    "creador_y_responsable": ACCIONES_DEL_QUE_ENTRA,
+    "creador_y_supervisor": ACCIONES_DEL_QUE_ENTRA | {"discard"},
+    "creador_y_supervisor_de_solo_lectura": {"edit"},
+}
