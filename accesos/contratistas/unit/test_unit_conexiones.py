@@ -196,3 +196,140 @@ def test_los_comentarios_de_la_otra_cuenta_llegan_recortados():
 
     propios = [{**mio, f["comentario_texto"]: f"m{i}"} for i in range(MAX_COMENTARIOS)]
     assert _juntar_comentarios(f, propios, [llega]) == propios, "Lo que llegó desplazó comentarios propios"
+
+
+# ------------------------------------------- mismo _id de empresa (12-14)
+
+NUEVO = "6900000000000000000000a9"   # _id de la empresa propia en la cuenta del contratista
+SUB = "6900000000000000000000b1"
+F_EMP, F_REL, F_CTR, F_DOC, F_CUM, F_EMPL = 101, 102, 104, 105, 106, 107
+
+
+def cuenta_cliente(acc, mocker, ocupado=None):
+    """126 con el contratista dado de alta con nuestro _id (CONTRATISTA) y todo
+    lo que lo referencia. Regresa (registros por forma, sync_yo_remoto)."""
+    from types import SimpleNamespace
+
+    F = acc.ctr_f
+    fe, fr, fc = F["empresas"], F["relaciones_entre_empresas"], F["contratos_de_servicio"]
+    fd, fcu, fem = F["documentos_de_cumplimiento"], F["cumplimiento_de_requerimientos"], F["empleados"]
+    for nombre, valor in (("EMPRESAS_FORM", F_EMP), ("RELACIONES_FORM", F_REL), ("CONTRATOS_FORM", F_CTR),
+                          ("DOCUMENTOS_FORM", F_DOC), ("CUMPLIMIENTO_FORM", F_CUM),
+                          ("MANTENIMIENTOS_FORM", None), ("SANCIONES_FORM", None)):
+        mocker.patch.object(acc, nombre, valor, create=True)
+    mocker.patch.object(acc, "Employee", SimpleNamespace(EMPLEADOS=F_EMPL), create=True)
+    mocker.patch.object(acc, "AF", SimpleNamespace(ACTIVOS_FIJOS=None), create=True)
+    empresa = {"_id": CONTRATISTA, "answers": {fe["folio"]: "CT-0001", fe["razon_social"]: "Transportes"}}
+    datos = {
+        F_REL: [{"_id": "rel", "answers": {fr["cliente_id"]: CLIENTE, fr["contratista_id"]: CONTRATISTA}},
+                {"_id": "sub", "answers": {fr["cliente_id"]: CONTRATISTA, fr["contratista_id"]: SUB}}],
+        F_CTR: [{"_id": "ctr", "answers": {fc["cliente_id"]: CLIENTE, fc["contratista_id"]: CONTRATISTA}},
+                {"_id": "ajeno", "answers": {fc["cliente_id"]: CLIENTE, fc["contratista_id"]: SUB}}],
+        F_DOC: [{"_id": "doc", "answers": {fd["dueno_empresa_id"]: CONTRATISTA,
+                                           fd["compartido_con"]: [{fd["compartido_con_id"]: CLIENTE}]}},
+                {"_id": "doc_sub", "answers": {fd["dueno_empresa_id"]: SUB,
+                                               fd["compartido_con"]: [{fd["compartido_con_id"]: CONTRATISTA},
+                                                                      {fd["compartido_con_id"]: CLIENTE}],
+                                               fd["aprobaciones"]: [{fd["aprobacion_cliente_id"]: CONTRATISTA}]}}],
+        F_CUM: [{"_id": "fila", "answers": {fcu["sujeto_empresa_id"]: CONTRATISTA}}],
+        F_EMPL: [{"_id": "cesar", "answers": {fem["empresa_id"]: CONTRATISTA}}],
+    }
+    mocker.patch.object(acc, "_ctr_get", side_effect=lambda form, _id: empresa if (form, str(_id)) == (F_EMP, CONTRATISTA) else None)
+    mocker.patch.object(acc, "_ctr_find", side_effect=lambda form, match=None, **kw: datos.get(form, []))
+    mocker.patch.object(acc, "cr", mocker.Mock(find_one=mocker.Mock(return_value=ocupado)), create=True)
+    yo = mocker.Mock()
+    mocker.patch.object(acc, "sync_yo_remoto", return_value=yo)
+    return empresa, yo
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_el_cliente_adopta_el_id_de_la_empresa_del_contratista(accesos_no_api, mocker):
+    """
+    Junta del 2026-12-11 (Pato): el contrato debe traer los mismos ids en las
+    dos cuentas, pero contratista_id era el CT del cliente en una y la empresa
+    propia en la otra. Al conectarse, el cliente le pone a su CT el _id de la
+    empresa del contratista y repunta relaciones (también donde es cliente de
+    un subcontratista), contratos, documentos (dueño, compartido y
+    aprobaciones), cumplimiento y empleados. Si falla, quedan referencias al
+    CT viejo y esos registros dejan de verse en Contratistas.
+    """
+    acc = accesos_no_api
+    F = acc.ctr_f
+    fe, fr, fc = F["empresas"], F["relaciones_entre_empresas"], F["contratos_de_servicio"]
+    fd = F["documentos_de_cumplimiento"]
+    empresa, yo = cuenta_cliente(acc, mocker)
+
+    simulado = acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10", simular=True)
+    assert simulado["registros"] == 7
+    assert not yo.method_calls, "simular escribió en la cuenta"
+
+    acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+    yo.upsert.assert_called_once_with(F_EMP, NUEVO, {**empresa["answers"], fe["cuenta_id"]: "10"}, "cambiar_id_empresa")
+    escritos = {c.args[1]: c.args[2] for c in yo.reemplazar.call_args_list}
+    assert set(escritos) == {"rel", "sub", "ctr", "doc", "doc_sub", "fila", "cesar"}, "Se tocó un registro ajeno"
+    assert escritos["rel"][fr["contratista_id"]] == NUEVO and escritos["rel"][fr["cliente_id"]] == CLIENTE
+    assert escritos["sub"][fr["cliente_id"]] == NUEVO
+    assert escritos["ctr"][fc["contratista_id"]] == NUEVO
+    assert [x[fd["compartido_con_id"]] for x in escritos["doc_sub"][fd["compartido_con"]]] == [NUEVO, CLIENTE]
+    assert escritos["doc_sub"][fd["aprobaciones"]][0][fd["aprobacion_cliente_id"]] == NUEVO
+    assert escritos["doc_sub"][fd["dueno_empresa_id"]] == SUB
+    yo.borrar.assert_called_once_with([CONTRATISTA])
+    nombres = [c[0] for c in yo.method_calls]
+    assert nombres[0] == "upsert" and nombres[-1] == "borrar", "El CT viejo se borró antes de repuntar"
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+@pytest.mark.parametrize("ocupado, folio_viejo, pasa", [
+    ({"form_id": F_REL, "answers": {}}, "CT-0001", False),                                    # otro registro
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0009", "cuenta_id": "10"}}, "CT-0001", False),  # otra empresa
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0001", "cuenta_id": "10"}, "deleted_at": 1}, "CT-0001", False),
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0001", "cuenta_id": "99"}}, "CT-0001", False),  # de otra cuenta
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0001", "cuenta_id": "10", "es_propia": "si"}}, "CT-0001", False),
+    ({"form_id": F_EMP, "answers": {"cuenta_id": "10"}}, "", False),                     # folios vacíos no cuentan
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0001", "cuenta_id": "10"}}, "CT-0001", True),  # reintento
+])
+def test_cambiar_id_de_empresa_no_pisa_otro_registro_y_se_puede_reintentar(accesos_no_api, mocker, ocupado,
+                                                                            folio_viejo, pasa):
+    """
+    El _id llega de la otra cuenta: si ya lo usa otro registro aquí, el
+    upsert lo reemplazaría. Solo se acepta si es la misma empresa a medio
+    cambiar (reintento tras una falla): viva, no propia, de esa misma cuenta
+    y con el mismo folio, no vacío. Si falla, una cuenta conectada puede
+    pisar cualquier registro del cliente o juntar sus datos con otra empresa.
+    """
+    acc = accesos_no_api
+    fe = acc.ctr_f["empresas"]
+    ocupado = {**ocupado, "answers": {fe[k]: v for k, v in ocupado["answers"].items()}}
+    empresa, yo = cuenta_cliente(acc, mocker, ocupado=ocupado)
+    empresa["answers"][fe["folio"]] = folio_viejo
+    if not pasa:
+        with pytest.raises(Exception) as e:
+            acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+        assert "ya lo usa otro registro" in str(e.value)
+        assert not yo.method_calls
+        return
+    acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+    yo.upsert.assert_not_called()
+    assert yo.reemplazar.call_count == 7
+    yo.borrar.assert_called_once_with([CONTRATISTA])
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+@pytest.mark.parametrize("viejo_extra", [{"es_propia": "si"}, {"cuenta_id": "99"}])
+def test_cambiar_id_solo_toca_la_empresa_de_esa_cuenta(accesos_no_api, mocker, viejo_extra):
+    """
+    El cambio solo aplica al CT del contratista que se conecta: nunca a la
+    empresa propia del cliente ni a una empresa ya ligada a otra cuenta. Si
+    falla, una cuenta conectada puede renombrar empresas ajenas.
+    """
+    acc = accesos_no_api
+    fe = acc.ctr_f["empresas"]
+    empresa, yo = cuenta_cliente(acc, mocker)
+    empresa["answers"].update({fe[k]: v for k, v in viejo_extra.items()})
+    with pytest.raises(Exception) as e:
+        acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+    assert "no es la de la cuenta del contratista" in str(e.value)
+    assert not yo.method_calls
