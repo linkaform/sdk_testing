@@ -1,0 +1,276 @@
+# coding: utf-8
+
+"""Contratistas: acceso en caseta de empleados de contratista con el QR del
+empleado (demo United Brands, 2026-12-18). Back: contratistas_acceso.py.
+
+Regla: entra solo si está activo, sin veto, sin suspensión, con un contrato
+vigente y con sus requerimientos **limitantes** al día, calculados en el
+momento (no con el estado guardado).
+
+Unitarios de la sección que no están en test_unit_cases.py (máximo 10):
+se corren a mano.
+"""
+
+import pytest
+
+from lkf_addons.accesos.contratistas_contratos import opt
+
+from ..data.contratistas_data import CLIENTE, CONTRATISTA, REQUERIMIENTO_ID
+from .test_unit_cases import hoy_fijo
+
+pytestmark = pytest.mark.back("sanic")
+
+EMPLEADO_ID = "6900000000000000000000e9"
+CONTRATO_ID = "6900000000000000000000d9"
+REQ_NO_LIMITANTE_ID = "6900000000000000000000f9"
+CONTRATOS_FORM, CUMPLIMIENTO_FORM = 9001, 9002
+PROPIA_ID = "6900000000000000000000aa"
+UNICO = {"clave": "unico", "inicio": "2026-01-01", "fin": "2026-12-31", "vence": "2026-01-01"}
+
+
+def fila(req_id=REQUERIMIENTO_ID, nombre="INE", limitante=True):
+    return {"periodo": UNICO, "limitante": limitante,
+            "requerimiento": {"id": req_id, "nombre": nombre},
+            "sujeto": {"tipo": "Persona", "empresa": {"id": CONTRATISTA}, "empleado": {"id": EMPLEADO_ID}}}
+
+
+def documento(acc, decision=None, vigencia_fin=None, req_id=REQUERIMIENTO_ID):
+    """Documento del empleado compartido con CLIENTE, con su decisión."""
+    f = acc.ctr_f["documentos_de_cumplimiento"]
+    a = {f["requerimiento_id"]: req_id, f["dueno_empleado_id"]: EMPLEADO_ID,
+         f["compartido_con"]: [{f["compartido_con_id"]: CLIENTE}],
+         f["aprobaciones"]: [{f["aprobacion_cliente_id"]: CLIENTE, f["aprobacion_decision"]: decision}]
+         if decision else []}
+    if vigencia_fin:
+        a[f["vigencia_fin"]] = vigencia_fin
+    return {"_id": "doc", "answers": a}
+
+
+def contrato(acc, inicio="2026-01-01", fin="2026-12-31", estatus_manual=None):
+    f = acc.ctr_f["contratos_de_servicio"]
+    a = {f["folio"]: "C-0001", f["inicio"]: inicio, f["fin"]: fin, f["cliente_id"]: CLIENTE,
+         f["empleados"]: [{f["empleado_id"]: EMPLEADO_ID}]}
+    if estatus_manual:
+        a[f["estatus_manual"]] = opt(estatus_manual)
+    return {"_id": CONTRATO_ID, "answers": a}
+
+
+def preparar(acc, mocker, contratos, filas=(), docs=(), guardadas=(), empleado=None):
+    """Mockea la cuenta: empleado, contratos, filas que pide el motor, docs y filas guardadas."""
+    hoy_fijo(acc, mocker)  # 2026-06-15
+    mocker.patch.object(acc, "CONTRATOS_FORM", CONTRATOS_FORM, create=True)
+    mocker.patch.object(acc, "CUMPLIMIENTO_FORM", CUMPLIMIENTO_FORM, create=True)
+    mocker.patch.object(acc, "_acc_empleado", return_value={"_id": EMPLEADO_ID, "answers": {}})
+    mocker.patch.object(acc, "emp_out", return_value={
+        "id": EMPLEADO_ID, "nombre": "Juan Pérez", "folio": "E-0001", "estatus": "Activo", "vetado": None,
+        "empresa": {"id": CONTRATISTA, "razon_social": "Contratista"}, **(empleado or {})})
+    mocker.patch.object(acc, "suspension_empleado", return_value=None)
+    mocker.patch.object(acc, "_acc_propia_id", return_value=PROPIA_ID)
+    mocker.patch.object(acc, "_cum_filas_contrato", return_value=list(filas))
+    mocker.patch.object(acc, "_cum_documentos", return_value=list(docs))
+    tablas = {CONTRATOS_FORM: list(contratos), CUMPLIMIENTO_FORM: list(guardadas)}
+    mocker.patch.object(acc, "_ctr_find", side_effect=lambda form_id, *a, **k: tablas.get(form_id, []))
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+@pytest.mark.parametrize("decision, vigencia_fin, permitido, motivo", [
+    (None, None, False, "INE: Por subir"),
+    ("aprobado", "2026-12-31", True, None),
+    ("aprobado", "2026-06-14", False, "INE: Vencido (vigencia 2026-06-14)"),
+    ("rechazado", None, False, "INE: Rechazado"),
+    ("pendiente", None, False, "INE: Por revisar"),
+])
+def test_el_empleado_entra_solo_con_sus_limitantes_al_dia(accesos_no_api, mocker, decision, vigencia_fin,
+                                                         permitido, motivo):
+    """
+    La demo de acceso: sin documento no entra, con el documento aprobado y
+    vigente entra, y con el documento vencido (vigencia ayer) no entra. Un
+    documento rechazado o sin revisar tampoco deja entrar. El motivo sale con
+    el nombre del requerimiento para que el guardia lo lea. Si falla, la
+    caseta deja pasar a alguien sin su documentación o rechaza a quien la tiene.
+    """
+    acc = accesos_no_api
+    docs = [documento(acc, opt(decision.title()), vigencia_fin)] if decision else []
+    preparar(acc, mocker, [contrato(acc)], filas=[fila()], docs=docs)
+
+    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+
+    assert ev["permitido"] is permitido
+    assert ev["motivos"] == ([motivo] if motivo else [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_el_vencido_se_calcula_al_momento_aunque_la_fila_guardada_diga_cumplido(accesos_no_api, mocker):
+    """
+    El estado guardado de la fila solo se recalcula al guardar un contrato o
+    un documento: un documento que venció ayer sigue "Cumplido" en la forma.
+    La caseta no lee ese estado, lo calcula con la vigencia del documento.
+    Si falla, un empleado con el documento vencido entra hasta el próximo
+    recálculo.
+    """
+    acc = accesos_no_api
+    f = acc.ctr_f["cumplimiento_de_requerimientos"]
+    guardada = {"answers": {f["requerimiento_id"]: REQUERIMIENTO_ID, f["periodo_clave"]: "unico",
+                            f["estado"]: opt("Cumplido")}}
+    preparar(acc, mocker, [contrato(acc)], filas=[fila()],
+             docs=[documento(acc, opt("Aprobado"), "2026-06-14")], guardadas=[guardada])
+
+    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+
+    assert ev["permitido"] is False
+    assert ev["motivos"] == ["INE: Vencido (vigencia 2026-06-14)"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_solo_bloquean_los_limitantes_y_el_estado_manual_gana(accesos_no_api, mocker):
+    """
+    Decisión de Paco (12-14): solo los requerimientos marcados como Limitante
+    impiden la entrada; uno no limitante pendiente no la bloquea. Si el
+    cliente fijó a mano "No aplica" en la fila, ese estado gana sobre el
+    calculado. Si falla, la caseta bloquea por documentos que el cliente no
+    marcó como limitantes o ignora su decisión manual.
+    """
+    acc = accesos_no_api
+    f = acc.ctr_f["cumplimiento_de_requerimientos"]
+    manual = {"answers": {f["requerimiento_id"]: REQUERIMIENTO_ID, f["periodo_clave"]: "unico",
+                          f["estado_manual"]: opt("No aplica")}}
+    filas = [fila(), fila(REQ_NO_LIMITANTE_ID, "Curso", limitante=False)]
+    preparar(acc, mocker, [contrato(acc)], filas=filas, guardadas=[manual])
+
+    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+
+    assert ev["permitido"] is True, ev["motivos"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+@pytest.mark.parametrize("caso, motivo", [
+    ("vetado", "Empleado vetado: Robo."),
+    ("desactivado", "Empleado desactivado."),
+    ("suspendido", "Suspendido sin acceso hasta 2026-06-20."),
+    ("sin_contrato", "Sin contrato vigente con esta empresa."),
+    ("contrato_vencido", "Sin contrato vigente con esta empresa."),
+    ("pausado", "Contrato pausado."),
+    ("pendiente", "Sin contrato vigente con esta empresa."),
+])
+def test_no_entra_vetado_suspendido_ni_sin_contrato_vigente(accesos_no_api, mocker, caso, motivo):
+    """
+    Aunque sus documentos estén al día, no entra un empleado vetado,
+    desactivado o con una sanción de días sin acceso vigente, ni uno que no
+    tenga un contrato vigente con el cliente (sin contrato, contrato ya
+    terminado, pausado o Pendiente: el contratista aún no lo acepta). Si falla, la caseta ignora sanciones y contratos.
+    """
+    acc = accesos_no_api
+    contratos = {"sin_contrato": [], "contrato_vencido": [contrato(acc, fin="2026-05-31")],
+                 "pausado": [contrato(acc, estatus_manual="Pausado")],
+                 "pendiente": [contrato(acc, estatus_manual="Pendiente")]}.get(caso, [contrato(acc)])
+    empleado = {"vetado": {"vetado": {"motivo": "Robo"}}, "desactivado": {"estatus": "Inactivo"}}.get(caso)
+    preparar(acc, mocker, contratos, empleado=empleado)
+    if caso == "suspendido":
+        acc.suspension_empleado.return_value = "2026-06-20"
+
+    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+
+    assert ev["permitido"] is False
+    assert ev["motivos"] == [motivo]
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_un_empleado_propio_no_se_evalua_como_contratista(accesos_no_api, mocker):
+    """
+    El QR de un empleado de la empresa propia (sin empresa_id) no pasa por
+    esta regla: su entrada es el check-in de personal. Si falla, la caseta
+    evalúa contratos y documentos de contratistas a los empleados propios.
+    """
+    acc = accesos_no_api
+    for empresa in (None, {"id": PROPIA_ID, "razon_social": "Propia"}):
+        preparar(acc, mocker, [], empleado={"empresa": empresa})
+
+        ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+
+        assert ev["es_contratista"] is False and ev["permitido"] is False, empresa
+
+
+# --------------------------------------------------------- registrar en caseta
+
+
+@pytest.mark.unit
+@pytest.mark.target("acceso_empleado")
+def test_la_entrada_solo_se_registra_si_puede_entrar_y_avisa_si_la_bitacora_falla(accesos_no_api, mocker):
+    """
+    acceso_empleado vuelve a evaluar en el back: denegado responde 403 y no
+    escribe la bitácora; permitido escribe la entrada con codigo_qr = id del
+    empleado. Si LinkaForm rechaza el registro, lanza error en lugar de dar
+    "Ingreso Exitoso" sin bitácora. Si falla, la caseta deja entrar saltándose
+    la regla o reporta entradas que no quedaron registradas.
+    """
+    from .test_unit_cases import mensaje
+
+    acc = accesos_no_api
+    preparar(acc, mocker, [contrato(acc)], filas=[fila()])  # INE sin documento
+    mocker.patch.object(acc, "validate_access_pass_location", return_value=False)
+    do_access = mocker.patch.object(acc, "_do_access", return_value={"status_code": 201, "json": {"id": "b"}})
+
+    with pytest.raises(Exception) as exc:
+        acc.acceso_empleado(EMPLEADO_ID, "Planta", "Caseta")
+    assert "INE: Por subir" in mensaje(exc)
+    do_access.assert_not_called()
+
+    acc._cum_documentos.return_value = [documento(acc, opt("Aprobado"), "2026-12-31")]
+    acc.acceso_empleado(EMPLEADO_ID, "Planta", "Caseta")
+    assert do_access.call_args.args[0]["_id"] == EMPLEADO_ID
+
+    do_access.return_value = {"status_code": 400, "json": {"error": "campo requerido"}}
+    with pytest.raises(Exception) as exc:
+        acc.acceso_empleado(EMPLEADO_ID, "Planta", "Caseta")
+    assert "bitácora" in mensaje(exc)
+
+
+@pytest.mark.unit
+@pytest.mark.target("buscar_qr_caseta")
+def test_buscar_qr_distingue_pase_de_empleado_y_entrada_de_salida(accesos_no_api, mocker):
+    """
+    La caseta pregunta primero si el QR es de un empleado: si no lo es, sigue
+    el flujo de pases. Si lo es, toca Salida cuando su último movimiento fue
+    una entrada. Si falla, los pases de visitante dejan de leerse o el guardia
+    no puede registrar la salida.
+    """
+    acc = accesos_no_api
+    preparar(acc, mocker, [contrato(acc)])
+    moves = mocker.patch.object(acc, "get_list_last_user_move", return_value=[])
+
+    assert acc.buscar_qr_caseta(EMPLEADO_ID)["tipo_movimiento"] == "Entrada"
+    moves.return_value = [{"status_visita": "entrada"}]
+    assert acc.buscar_qr_caseta(EMPLEADO_ID)["tipo_movimiento"] == "Salida"
+
+    acc._acc_empleado.return_value = None
+    assert acc.buscar_qr_caseta("pase") == {"es_empleado": False}
+
+
+@pytest.mark.unit
+@pytest.mark.target("buscar_qr_caseta")
+def test_el_qr_del_empleado_lleva_prefijo_y_la_caseta_lo_entiende_con_o_sin_el(accesos_no_api, mocker):
+    """
+    El QR del empleado lleva "EMP:" para que la caseta lo distinga de un pase
+    sin preguntar a los dos backends (antes salía un 400 del legacy en cada
+    escaneo). El back acepta el QR con prefijo y el id tecleado a mano, y
+    registra en la bitácora el id sin prefijo. Si falla, la caseta no
+    encuentra al empleado o la salida no empata con su entrada.
+    """
+    from lkf_addons.accesos.contratistas_acceso import id_de_qr, qr_empleado
+
+    assert qr_empleado(EMPLEADO_ID) == f"EMP:{EMPLEADO_ID}"
+    assert id_de_qr(f"EMP:{EMPLEADO_ID}") == id_de_qr(f"emp:{EMPLEADO_ID} ") == id_de_qr(EMPLEADO_ID) == EMPLEADO_ID
+
+    acc = accesos_no_api
+    preparar(acc, mocker, [contrato(acc)])
+    mocker.patch.object(acc, "get_list_last_user_move", return_value=[])
+    assert acc.buscar_qr_caseta(f"EMP:{EMPLEADO_ID}")["es_empleado"] is True
+    acc._acc_empleado.assert_called_with(EMPLEADO_ID)
+    do_out = mocker.patch.object(acc, "do_out", return_value={"status_code": 202})
+    acc.salida_empleado(f"EMP:{EMPLEADO_ID}", "Planta", "Caseta")
+    do_out.assert_called_once_with(EMPLEADO_ID, "Planta", "Caseta")
