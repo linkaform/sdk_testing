@@ -260,11 +260,11 @@ def test_el_cliente_adopta_el_id_de_la_empresa_del_contratista(accesos_no_api, m
     fd = F["documentos_de_cumplimiento"]
     empresa, yo = cuenta_cliente(acc, mocker)
 
-    simulado = acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, simular=True)
+    simulado = acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10", simular=True)
     assert simulado["registros"] == 7
     assert not yo.method_calls, "simular escribió en la cuenta"
 
-    acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, extra={fe["cuenta_id"]: "10"})
+    acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
     yo.upsert.assert_called_once_with(F_EMP, NUEVO, {**empresa["answers"], fe["cuenta_id"]: "10"}, "cambiar_id_empresa")
     escritos = {c.args[1]: c.args[2] for c in yo.reemplazar.call_args_list}
     assert set(escritos) == {"rel", "sub", "ctr", "doc", "doc_sub", "fila", "cesar"}, "Se tocó un registro ajeno"
@@ -281,30 +281,55 @@ def test_el_cliente_adopta_el_id_de_la_empresa_del_contratista(accesos_no_api, m
 
 @pytest.mark.unit
 @pytest.mark.target("cnx_cambiar_id_empresa")
-@pytest.mark.parametrize("ocupado, pasa", [
-    ({"form_id": F_REL, "answers": {}}, False),                          # el _id es de otro registro
-    ({"form_id": F_EMP, "answers": {"folio": "CT-0009"}}, False),        # otra empresa con ese _id
-    ({"form_id": F_EMP, "answers": {"folio": "CT-0001"}, "deleted_at": 1}, False),  # borrada
-    ({"form_id": F_EMP, "answers": {"folio": "CT-0001"}}, True),         # reintento: el alta ya se hizo
+@pytest.mark.parametrize("ocupado, folio_viejo, pasa", [
+    ({"form_id": F_REL, "answers": {}}, "CT-0001", False),                                    # otro registro
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0009", "cuenta_id": "10"}}, "CT-0001", False),  # otra empresa
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0001", "cuenta_id": "10"}, "deleted_at": 1}, "CT-0001", False),
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0001", "cuenta_id": "99"}}, "CT-0001", False),  # de otra cuenta
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0001", "cuenta_id": "10", "es_propia": "si"}}, "CT-0001", False),
+    ({"form_id": F_EMP, "answers": {"cuenta_id": "10"}}, "", False),                     # folios vacíos no cuentan
+    ({"form_id": F_EMP, "answers": {"folio": "CT-0001", "cuenta_id": "10"}}, "CT-0001", True),  # reintento
 ])
-def test_cambiar_id_de_empresa_no_pisa_otro_registro_y_se_puede_reintentar(accesos_no_api, mocker, ocupado, pasa):
+def test_cambiar_id_de_empresa_no_pisa_otro_registro_y_se_puede_reintentar(accesos_no_api, mocker, ocupado,
+                                                                            folio_viejo, pasa):
     """
     El _id llega de la otra cuenta: si ya lo usa otro registro aquí, el
     upsert lo reemplazaría. Solo se acepta si es la misma empresa a medio
-    cambiar (reintento tras una falla). Si falla, una cuenta conectada puede
-    pisar cualquier registro del cliente.
+    cambiar (reintento tras una falla): viva, no propia, de esa misma cuenta
+    y con el mismo folio, no vacío. Si falla, una cuenta conectada puede
+    pisar cualquier registro del cliente o juntar sus datos con otra empresa.
     """
     acc = accesos_no_api
     fe = acc.ctr_f["empresas"]
-    ocupado = {**ocupado, "answers": {fe["folio"]: v for v in ocupado["answers"].values()}}
-    _, yo = cuenta_cliente(acc, mocker, ocupado=ocupado)
+    ocupado = {**ocupado, "answers": {fe[k]: v for k, v in ocupado["answers"].items()}}
+    empresa, yo = cuenta_cliente(acc, mocker, ocupado=ocupado)
+    empresa["answers"][fe["folio"]] = folio_viejo
     if not pasa:
         with pytest.raises(Exception) as e:
-            acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO)
+            acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
         assert "ya lo usa otro registro" in str(e.value)
         assert not yo.method_calls
         return
-    acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO)
+    acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
     yo.upsert.assert_not_called()
     assert yo.reemplazar.call_count == 7
     yo.borrar.assert_called_once_with([CONTRATISTA])
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+@pytest.mark.parametrize("viejo_extra", [{"es_propia": "si"}, {"cuenta_id": "99"}])
+def test_cambiar_id_solo_toca_la_empresa_de_esa_cuenta(accesos_no_api, mocker, viejo_extra):
+    """
+    El cambio solo aplica al CT del contratista que se conecta: nunca a la
+    empresa propia del cliente ni a una empresa ya ligada a otra cuenta. Si
+    falla, una cuenta conectada puede renombrar empresas ajenas.
+    """
+    acc = accesos_no_api
+    fe = acc.ctr_f["empresas"]
+    empresa, yo = cuenta_cliente(acc, mocker)
+    empresa["answers"].update({fe[k]: v for k, v in viejo_extra.items()})
+    with pytest.raises(Exception) as e:
+        acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+    assert "no es la de la cuenta del contratista" in str(e.value)
+    assert not yo.method_calls
