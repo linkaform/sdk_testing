@@ -118,7 +118,7 @@ def test_create_access_pass_sin_nombre_falla(accesos_api):
 ])
 def test_create_access_pass_campo_requerido_falla(accesos_api, campo, label_esperado):
     """
-    Un pase sin '{campo}' NO deberia poder crearse (campo obligatorio).
+    TB-424: un pase sin '{campo}' NO deberia poder crearse (campo obligatorio).
     Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son obligatorios; email y
     telefono son opcionales.
     """
@@ -215,7 +215,7 @@ def test_create_access_pass_email_invalido_falla(accesos_api, email_invalido):
 ])
 def test_create_access_pass_telefono_invalido_falla(accesos_api, telefono_invalido):
     """
-    Un pase con telefono que no tenga exactamente 10 digitos numericos
+    TB-425: un pase con telefono que no tenga exactamente 10 digitos numericos
     NO deberia poder crearse. El telefono vacio si se acepta porque es
     opcional.
     """

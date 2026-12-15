@@ -182,7 +182,7 @@ def test_do_access_ubicacion_no_valida(acceso_obj, mock_pase_do_access):
 @pytest.mark.integration
 def test_do_access_pase_vencido(acceso_obj, mock_pase_do_access):
     """
-    Un pase activo cuya vigencia ya pasó queda en estatus 'vencido' y
+    TB-426: un pase activo cuya vigencia ya pasó queda en estatus 'vencido' y
     do_access debe rechazarlo, para evitar que un pase caduco se siga usando.
     Como ya no se puede crear un pase con fechas pasadas, se crea vigente y
     después se editan sus fechas al pasado.
