@@ -112,8 +112,6 @@ def test_create_access_pass_sin_nombre_falla(accesos_api):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("campo, label_esperado", [
-    ("email", "Email"),
-    ("telefono", "Telefono"),
     ("ubicaciones", "Ubicacion"),
     ("perfil_pase", "Tipo de Visita"),
     ("visita_a", "Responsable (Visita A)"),
@@ -121,9 +119,8 @@ def test_create_access_pass_sin_nombre_falla(accesos_api):
 def test_create_access_pass_campo_requerido_falla(accesos_api, campo, label_esperado):
     """
     Un pase sin '{campo}' NO deberia poder crearse (campo obligatorio).
-
-    NOTA: se corrigio en app.py que SOLO 'ubicaciones, 'ubicaciones', 'perfil_pase' 
-    y 'visita_a' es obligatorio; los demas campos de este parametrize ya no deben fallar. 
+    Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son obligatorios; email y
+    telefono son opcionales.
     """
     accesos_api.use_api = False
     pase = _build_pase()
