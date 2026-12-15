@@ -96,8 +96,9 @@ def test_porcentaje_de_cumplimiento_solo_cuenta_lo_que_ya_es_exigible():
     TB-402: el % de cumplimiento de contrato y relación cuenta Cumplido y En
     ceros como cumplidos y deja fuera No aplica y Por transcurrir (periodo que
     no empieza). En plazo (sin documento, aún no vence) sí cuenta como
-    pendiente. Sin nada exigible es 100 %. Si falla, un contratista al día
-    sale con % bajo o uno sin documentos sale completo.
+    pendiente. Sin nada exigible no hay % (None): el front muestra "Sin
+    requerimientos" en vez de un 100 % que no dice nada. Si falla, un
+    contratista al día sale con % bajo o uno sin documentos sale completo.
     """
     from lkf_addons.accesos.contratistas_cumplimiento import porcentaje
 
@@ -106,8 +107,8 @@ def test_porcentaje_de_cumplimiento_solo_cuenta_lo_que_ya_es_exigible():
     assert porcentaje(["Cumplido", "Cumplido", "En plazo", "En plazo", "En plazo", "En plazo"]) == 33
     assert porcentaje(["Por revisar", "Vencido", "Cumplido"]) == 33
     assert porcentaje(["No aplica", "En plazo"]) == 0
-    assert porcentaje(["No aplica", "Por transcurrir"]) == 100
-    assert porcentaje([]) == 100
+    assert porcentaje(["No aplica", "Por transcurrir"]) is None
+    assert porcentaje([]) is None
 
 
 def fila_empresa(periodo):
