@@ -232,3 +232,12 @@ EQUIPO_CON_FOTO = {
     "foto_equipo": FOTO_EQUIPO_PASE,
 }
 EDICION_GUARDADA = {"status_code": 202}
+
+# Extender un pase vencido (TB-427): el pase se vence moviendo sus fechas al
+# pasado, solo para simular que pasaron los días; después se edita la fecha
+# "hasta" a mañana, como hace el cliente en vez de crear un pase nuevo.
+DIAS_VENCIDO_DESDE = -5
+DIAS_VENCIDO_HASTA = -1
+DIAS_EXTENSION_HASTA = 1
+ESTATUS_VENCIDO = "vencido"
+ESTATUS_ACTIVO = "activo"
