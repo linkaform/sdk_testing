@@ -33,6 +33,7 @@ C10_TRIGGERS = [
     "enviar_push",
     "_notificar_autorizacion_auto_registro",
     "_push_autorizacion_auto_registro",
+    "enviar_autorizacion_inbox",
 ]
 
 
@@ -185,12 +186,13 @@ def test_error_de_expo_en_toda_la_solicitud_queda_registrado(accesos_no_api, moc
 
 # --- pase de auto registro por autorizar ---
 @pytest.mark.unit
-@pytest.mark.target("_notificar_autorizacion_auto_registro", "_push_autorizacion_auto_registro")
+@pytest.mark.target("_notificar_autorizacion_auto_registro", "_push_autorizacion_auto_registro", "enviar_autorizacion_inbox")
 def test_pendiente_de_autorizacion_llega_con_push_al_visitado(accesos_no_api, mocker):
     """
     Al dejar el pendiente en el inbox de la persona visitada también le llega
     un push, con el data que la app usa para abrir el detalle (type, doc_id,
-    folio). Un visitado sin usuario no recibe nada y no rompe nada.
+    folio). Un visitado sin usuario no recibe nada y no rompe nada. El
+    created_at del pendiente va en milisegundos, como lo lee la app.
     """
     acc = accesos_no_api
     server = _couch(mocker, acc)
@@ -201,7 +203,10 @@ def test_pendiente_de_autorizacion_llega_con_push_al_visitado(accesos_no_api, mo
     res = acc._notificar_autorizacion_auto_registro(PASE_ID, answers, "2026-12-15 13:00:00", "Planta Monterrey")
 
     assert res == {"notificado": True, "aviso": ""}
-    assert server.dbs[f"clave_{USER_VISITADO}"].get(PASE_ID)["type"] == "autorizacion_acceso"
+    doc = server.dbs[f"clave_{USER_VISITADO}"].get(PASE_ID)
+    assert doc["type"] == "autorizacion_acceso"
+    # La app lo lee con moment(created_at): en segundos la card sale en 1970
+    assert doc["created_at"] > 10**12, f"created_at no está en milisegundos: {doc['created_at']}"
     user_ids, titulo, cuerpo, data = push.call_args.args
     assert user_ids == [USER_VISITADO]
     assert titulo == "Visita por autorizar"
