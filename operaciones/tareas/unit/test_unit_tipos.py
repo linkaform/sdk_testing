@@ -3,6 +3,9 @@
 """Tareas: el registro de tipos y campos propios (spec operaciones-013): qué tipos hay, qué campos
 lleva cada juego y qué exige cada tipo, y que lo que Tareas ofrecía antes (los tipos base, las
 llaves de facet y las etiquetas de edición) no cambió al sumarlo.
+
+La clase genérica solo trae los tres tipos base y ningún campo propio (`tareas`); los tipos de
+solicitud y sus campos son de la cuenta Chubb y se prueban contra su clase (`tareas_chubb`).
 """
 
 from string import Formatter
@@ -33,7 +36,7 @@ pytestmark = pytest.mark.back("sanic")
 @pytest.mark.target("TYPES", "TYPE_REGISTRY", "get_tarea_options")
 def test_los_tipos_que_ofrece_toda_cuenta_siguen_siendo_los_tres_base(tareas, mocker):
     """
-    Spec 013: el registro trae los tipos de solicitud, pero `TYPES` sigue siendo solo los tres base, en
+    Spec 013: aunque la cuenta tenga tipos de solicitud en su registro, `TYPES` sigue siendo solo los tres base, en
     su orden, y una cuenta sin "Tipos habilitados" ofrece en get_tarea_options solo esos (ahora con
     `request` en falso y sin campos propios) y ningún estado: los de solicitud los habilita cada cuenta
     en Configuración de Tareas.
@@ -55,29 +58,46 @@ def test_los_tipos_que_ofrece_toda_cuenta_siguen_siendo_los_tres_base(tareas, mo
 
 
 @pytest.mark.unit
+@pytest.mark.target("TYPE_REGISTRY", "EXTRA_FIELDS", "FIELDSETS")
+def test_la_clase_generica_solo_trae_los_tres_tipos_base_sin_campos_propios(tareas):
+    """
+    Lo que es de una cuenta no vive en lo genérico: el registro de tipos tiene solo Tarea, Correctiva
+    y Preventiva (ninguno de solicitud, sin juego de campos ni título derivado) y no hay campos
+    propios ni estados; las solicitudes de apoyo las declara la cuenta Chubb en su subclase.
+
+    Por qué importa: una cuenta sin tipos de solicitud no debe ofrecer, ni por la configuración,
+    tipos que no son suyos.
+    """
+    assert list(tareas.TYPE_REGISTRY) == [v for v, _ in TIPOS_BASE]
+    assert not any(tipo["request"] or tipo["fieldset"] or tipo["title"] for tipo in tareas.TYPE_REGISTRY.values())
+    assert tareas.EXTRA_FIELDS == {} and tareas.FIELDSETS == {} and not tareas.ESTADOS
+    assert tareas.FACET_KEYS == tareas.BASE_FACET_KEYS
+
+
+@pytest.mark.unit
 @pytest.mark.target("FACET_KEYS", "EDIT_LABELS", "EXTRA_FIELDS")
-def test_las_llaves_de_facet_y_las_etiquetas_de_edicion_de_siempre_no_cambian(tareas):
+def test_las_llaves_de_facet_y_las_etiquetas_de_edicion_de_siempre_no_cambian(tareas_chubb):
     """
     Spec 013, paso 1: `FACET_KEYS` y `EDIT_LABELS` salen del registro, pero conservan lo de siempre
     (las llaves en su orden y las etiquetas de lo que edita update_tarea). Lo que se suma son las
     llaves de facet que declaran los campos propios y la etiqueta de cada uno de ellos.
 
     Por qué importa: el front manda esas llaves de facet y el evento `editada` arma su texto con las
-    etiquetas; un cambio aquí rompería filtros que ya funcionan o el Historial de las tareas.
+    etiquetas; un cambio aquí rompería filtros que ya funcionan o el Historial de las tareas_chubb.
     """
-    assert tareas.FACET_KEYS[: len(FACETS_DE_SIEMPRE)] == FACETS_DE_SIEMPRE
-    propias = {campo["facet"] for campo in tareas.EXTRA_FIELDS.values() if campo.get("facet")}
-    assert set(tareas.FACET_KEYS) - set(FACETS_DE_SIEMPRE) == propias == set(FACETS_PROPIOS)
+    assert tareas_chubb.FACET_KEYS[: len(FACETS_DE_SIEMPRE)] == FACETS_DE_SIEMPRE
+    propias = {campo["facet"] for campo in tareas_chubb.EXTRA_FIELDS.values() if campo.get("facet")}
+    assert set(tareas_chubb.FACET_KEYS) - set(FACETS_DE_SIEMPRE) == propias == set(FACETS_PROPIOS)
 
     for llave, etiqueta in ETIQUETAS_DE_EDICION.items():
-        assert tareas.EDIT_LABELS[llave] == etiqueta, llave
-    for llave, campo in tareas.EXTRA_FIELDS.items():
-        assert campo["label"] and tareas.EDIT_LABELS[llave] == campo["label"], llave
+        assert tareas_chubb.EDIT_LABELS[llave] == etiqueta, llave
+    for llave, campo in tareas_chubb.EXTRA_FIELDS.items():
+        assert campo["label"] and tareas_chubb.EDIT_LABELS[llave] == campo["label"], llave
 
 
 @pytest.mark.unit
 @pytest.mark.target("ESTADOS", "STATE_OPTIONS", "TRIP_REASONS")
-def test_los_estados_son_los_32_del_excel_sin_repetir_y_los_motivos_de_viaje_los_tres_del_excel(tareas):
+def test_los_estados_son_los_32_del_excel_sin_repetir_y_los_motivos_de_viaje_los_tres_del_excel(tareas_chubb):
     """
     Spec 013, "Campos nuevos": los tres campos de estado ofrecen los 32 estados de México como
     `select` (una forma no puede repetir el catálogo `estados`), y el valor que se guarda es el
@@ -87,15 +107,15 @@ def test_los_estados_son_los_32_del_excel_sin_repetir_y_los_motivos_de_viaje_los
     Por qué importa: si el backend y el XML dijeran estados distintos, una solicitud válida se
     rechazaría en LinkaForm (o una inválida pasaría).
     """
-    assert list(tareas.ESTADOS) == ESTADOS_MX
-    assert len(set(tareas.ESTADOS)) == 32
-    assert tareas.STATE_OPTIONS == [(estado, estado) for estado in ESTADOS_MX]
-    assert tareas.TRIP_REASONS == MOTIVOS_DE_VIAJE
+    assert list(tareas_chubb.ESTADOS) == ESTADOS_MX
+    assert len(set(tareas_chubb.ESTADOS)) == 32
+    assert tareas_chubb.STATE_OPTIONS == [(estado, estado) for estado in ESTADOS_MX]
+    assert tareas_chubb.TRIP_REASONS == MOTIVOS_DE_VIAJE
 
 
 @pytest.mark.unit
 @pytest.mark.target("TYPE_REGISTRY")
-def test_el_registro_trae_los_tres_tipos_base_y_los_cuatro_de_solicitud_con_su_juego_y_su_titulo(tareas):
+def test_el_registro_trae_los_tres_tipos_base_y_los_cuatro_de_solicitud_con_su_juego_y_su_titulo(tareas_chubb):
     """
     Spec 013, "Tipos": los tres base no son solicitud y no llevan juego de campos ni título
     derivado; los cuatro de solicitud (Investigación, Otro, Análisis de zona y Análisis carretero)
@@ -105,7 +125,7 @@ def test_el_registro_trae_los_tres_tipos_base_y_los_cuatro_de_solicitud_con_su_j
     Por qué importa: el título de una solicitud lo arma el backend; una llave que no existe en su
     juego haría fallar el alta de ese tipo.
     """
-    registro = tareas.TYPE_REGISTRY
+    registro = tareas_chubb.TYPE_REGISTRY
 
     assert [llave for llave, tipo in registro.items() if not tipo["request"]] == [v for v, _ in TIPOS_BASE]
     for llave, _ in TIPOS_BASE:
@@ -121,7 +141,7 @@ def test_el_registro_trae_los_tres_tipos_base_y_los_cuatro_de_solicitud_con_su_j
 
 @pytest.mark.unit
 @pytest.mark.target("EXTRA_FIELDS", "FIELDSETS")
-def test_cada_campo_propio_esta_en_un_solo_juego_y_solo_lo_exigen_los_tipos_que_lo_llevan(tareas):
+def test_cada_campo_propio_esta_en_un_solo_juego_y_solo_lo_exigen_los_tipos_que_lo_llevan(tareas_chubb):
     """
     Spec 013, "Campos nuevos": investigación lleva Estado de ocurrencia, Siniestro y Afectado; viaje,
     Estado origen, Estado destino, Fecha inicio, Fecha término y Motivo. Cada campo está en un solo
@@ -132,16 +152,16 @@ def test_cada_campo_propio_esta_en_un_solo_juego_y_solo_lo_exigen_los_tipos_que_
     Por qué importa: de esta tabla salen las validaciones del alta y el esquema que el front pinta;
     un campo exigido a un tipo que no lo lleva haría imposible crearlo.
     """
-    assert {juego: list(campos) for juego, campos in tareas.FIELDSETS.items()} == JUEGOS_DE_CAMPOS
-    en_juegos = [campo for campos in tareas.FIELDSETS.values() for campo in campos]
-    assert len(en_juegos) == len(set(en_juegos)) and set(en_juegos) == set(tareas.EXTRA_FIELDS)
+    assert {juego: list(campos) for juego, campos in tareas_chubb.FIELDSETS.items()} == JUEGOS_DE_CAMPOS
+    en_juegos = [campo for campos in tareas_chubb.FIELDSETS.values() for campo in campos]
+    assert len(en_juegos) == len(set(en_juegos)) and set(en_juegos) == set(tareas_chubb.EXTRA_FIELDS)
 
-    assert set(tareas.EXTRA_FIELDS) == set(CAMPOS_PROPIOS_EN_LA_FORMA)
-    for llave, campo in tareas.EXTRA_FIELDS.items():
+    assert set(tareas_chubb.EXTRA_FIELDS) == set(CAMPOS_PROPIOS_EN_LA_FORMA)
+    for llave, campo in tareas_chubb.EXTRA_FIELDS.items():
         # Lo mismo que lleva la forma (test_unit_modelo.py lo compara con el XML).
         assert (campo["type"], campo["label"]) == CAMPOS_PROPIOS_EN_LA_FORMA[llave], llave
         assert set(campo["required"]) == OBLIGATORIOS_POR_CAMPO[llave], llave
-        juego = next(nombre for nombre, campos in tareas.FIELDSETS.items() if llave in campos)
+        juego = next(nombre for nombre, campos in tareas_chubb.FIELDSETS.items() if llave in campos)
         tipos_del_juego = {tipo for tipo, (_, j) in TIPOS_DE_SOLICITUD.items() if j == juego}
         assert set(campo["required"]) <= tipos_del_juego, llave
         if campo["type"] == "select":

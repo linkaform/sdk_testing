@@ -1,7 +1,9 @@
 # coding: utf-8
 
 """Tareas: las formas (XML), `model.py` de addons y `Tareas.fields` de Sanic dicen lo mismo
-(spec operaciones-013).
+(spec operaciones-013). Lo genérico (tres tipos, sin campos propios) se compara contra addons y
+app.py; las solicitudes de apoyo son de la cuenta Chubb: su forma vive en modules (rama `chubb`) y su
+clase en `operaciones_service.py` de sdk-modules-sanic.
 
 Son pruebas estáticas: leen archivos y no importan ninguna clase. Los ids de la forma viven en tres
 lugares (el XML, el `model.py` del módulo y el dict `fields` del backend) y cada uno se escribe a
@@ -23,6 +25,7 @@ from ..data.tareas_data import (
     ESTADOS_MX,
     MOTIVOS_DE_VIAJE,
     PRIORIDADES,
+    TIPOS_BASE,
     TIPOS_DE_SOLICITUD,
     TIPOS_EN_LA_FORMA,
 )
@@ -30,6 +33,9 @@ from ..data.tareas_data import (
 pytestmark = pytest.mark.back("addons")
 
 FORMAS = ("lkf_addons", "addons", "operaciones", "items", "forms", "Operaciones")
+# La forma de la cuenta Chubb: modules es un submódulo de addons (rama chubb).
+FORMAS_CHUBB = ("modules", "operaciones", "items", "forms", "Operaciones")
+SERVICIO_CHUBB = ("operaciones", "items", "scripts", "Operaciones", "operaciones_service.py")
 APP_DE_SANIC = ("addons", "operaciones", "app.py")
 RUTAS_DE_SANIC = ("addons", "operaciones", "routes.py")
 PUENTE = ("operaciones", "items", "scripts", "Operaciones", "tareas_sdk.py")
@@ -55,21 +61,17 @@ NOMBRES_EN_MODEL = {
     "next_review": "tarea_proxima_revision", "discard_reason": "tarea_motivo_descarte",
     "discard_justification": "tarea_justificacion_descarte", "closing_photos": "tarea_fotos_cierre",
     "comment_event": "tarea_comentario_evento", "comment_detail": "tarea_comentario_detalle",
-    # Spec 013
-    "occurrence_state": "tarea_estado_ocurrencia", "claim": "tarea_siniestro",
-    "affected": "tarea_afectado", "origin_state": "tarea_estado_origen",
-    "destination_state": "tarea_estado_destino", "trip_start": "tarea_viaje_inicio",
-    "trip_end": "tarea_viaje_termino", "trip_reason": "tarea_viaje_motivo",
+    # Spec 013: los archivos con los que se cierra una solicitud (los campos propios de cada tipo
+    # son de la cuenta que los usa y no están en model.py)
     "closing_files": "tarea_archivos_cierre",
 }
 # Lo mismo para las constantes de Configuración de Tareas de la clase.
 CONSTANTES_DE_CONFIGURACION = {
     "CONFIG_ROLES_GROUP": "config_roles_supervisores",
     "ADMIN_FIELD": "config_rol_administrador",
-    "CONFIG_TYPES_GROUP": "config_tipos_habilitados",
-    "CONFIG_TYPE_FIELD": "config_tipo_solicitud",
-    "CONFIG_PRIORITY_FIELD": "config_tipo_prioridad",
 }
+# Los ids de "Tipos habilitados" los lee la clase genérica pero solo los trae la forma de Chubb.
+CONSTANTES_DE_TIPOS_HABILITADOS = ("CONFIG_TYPES_GROUP", "CONFIG_TYPE_FIELD", "CONFIG_PRIORITY_FIELD")
 
 
 # ---- lectura de los archivos ----
@@ -94,9 +96,11 @@ def _archivo(repo, *partes):
     return ruta
 
 
-def _forma(nombre):
-    """(raíz del XML, campos de la forma como dicts) de operaciones/.../<nombre>.xml."""
-    raiz = ET.parse(_archivo("addons", *FORMAS, nombre)).getroot()
+def _forma(nombre, chubb=False):
+    """(raíz del XML, campos de la forma como dicts) de operaciones/.../<nombre>.xml: la genérica,
+    de lkf_addons, o la de Chubb, de modules."""
+    ruta = _archivo("addons", *(FORMAS_CHUBB if chubb else FORMAS), nombre)
+    raiz = ET.parse(ruta).getroot()
     items = raiz.find("form_pages").find("item").find("page_fields").findall("item")
     campos = []
     for item in items:
@@ -134,6 +138,35 @@ def _constantes_de_la_clase():
     return valores
 
 
+def _constantes_de_chubb():
+    """Las constantes del cuerpo de `class Tareas` de operaciones_service.py (la subclase de Chubb),
+    ya mezcladas con las genéricas donde dice `**TareasBase.X`. Las que no son literales (listas por
+    comprensión, tablas que usan otros nombres de la clase) no entran."""
+    base = _constantes_de_la_clase()
+    arbol = ast.parse(_archivo("sdk-modules-sanic", *SERVICIO_CHUBB).read_text(encoding="utf-8"))
+    clase = next(nodo for nodo in arbol.body if isinstance(nodo, ast.ClassDef) and nodo.name == "Tareas")
+    valores = {}
+    for nodo in clase.body:
+        if not (isinstance(nodo, ast.Assign) and len(nodo.targets) == 1 and isinstance(nodo.targets[0], ast.Name)):
+            continue
+        valor = nodo.value
+        try:
+            if isinstance(valor, ast.Dict) and any(clave is None for clave in valor.keys):
+                resultado = {}
+                for clave, contenido in zip(valor.keys, valor.values):
+                    if clave is None:  # `**TareasBase.X`
+                        assert ast.unparse(contenido).startswith("TareasBase.")
+                        resultado.update(base[contenido.attr])
+                    else:
+                        resultado[ast.literal_eval(clave)] = ast.literal_eval(contenido)
+                valores[nodo.targets[0].id] = resultado
+            else:
+                valores[nodo.targets[0].id] = ast.literal_eval(valor)
+        except (ValueError, KeyError):
+            continue
+    return valores
+
+
 def _ids_de_model():
     """El dict de `self.f.update({...})` de model.py de addons."""
     arbol = ast.parse(_archivo("addons", "lkf_addons", "addons", "operaciones", "model.py").read_text(encoding="utf-8"))
@@ -148,17 +181,19 @@ def _ids_de_model():
 
 @pytest.mark.unit
 @pytest.mark.target("tareas.xml", "configuracion_de_tareas.xml")
+@pytest.mark.parametrize("chubb", [False, True], ids=["generica", "chubb"])
 @pytest.mark.parametrize("nombre", ["tareas.xml", "configuracion_de_tareas.xml"])
-def test_las_formas_son_xml_validos_sin_ids_repetidos_y_con_la_version_al_dia(nombre):
+def test_las_formas_son_xml_validos_sin_ids_repetidos_y_con_la_version_al_dia(nombre, chubb):
     """
     Una forma que se toca se instala con `lkfaddons`, que compara su versión: `updated_at` y el
     número de `version:` de la descripción suben juntos. Además, ningún id de campo se repite (el
-    instalador no lo avisa y la forma queda con dos campos que se pisan).
+    instalador no lo avisa y la forma queda con dos campos que se pisan). Vale para la forma genérica
+    y para la copia de Chubb (modules, que gana sobre la genérica en esa cuenta).
 
     Por qué importa: el XML se edita a mano o con scripts; un id repetido o una versión que no
     subió se descubre hasta que la cuenta no ve el campo nuevo.
     """
-    raiz, campos = _forma(nombre)
+    raiz, campos = _forma(nombre, chubb)
 
     ids = [campo["id"] for campo in campos]
     assert len(ids) == len(set(ids)), {i for i in ids if ids.count(i) > 1}
@@ -167,19 +202,41 @@ def test_las_formas_son_xml_validos_sin_ids_repetidos_y_con_la_version_al_dia(no
 
 @pytest.mark.unit
 @pytest.mark.target("tareas.xml", "EXTRA_FIELDS")
-def test_los_campos_propios_estan_en_la_forma_opcionales_con_su_tipo_y_etiqueta_y_sin_grupo():
+def test_la_forma_generica_no_trae_campos_propios_solo_los_archivos_de_cierre():
     """
-    Spec 013: la forma Tareas trae los ocho campos propios de los tipos de solicitud (con el id que
-    el backend usa en `fields`) y Archivos de cierre. Todos son opcionales en la forma (el backend
-    exige cada uno al tipo que lo lleva), de un tipo de campo conocido, con la etiqueta de la spec y
-    fuera de cualquier grupo (un grupo los volvería listas).
+    Lo de un cliente no vive en lo genérico: la forma Tareas genérica no trae ninguno de los ocho
+    campos propios de las solicitudes de apoyo, pero sí Archivos de cierre (que usa toda solicitud),
+    opcional y sin grupo.
+
+    Por qué importa: esos campos aparecerían en la forma de cualquier cuenta que instale el módulo.
+    """
+    _, campos = _forma("tareas.xml")
+    por_id = _por_id(campos)
+    ids = _constantes_de_chubb()["fields"]
+
+    for llave in CAMPOS_PROPIOS_EN_LA_FORMA:
+        assert ids[llave] not in por_id, llave
+    llave, tipo, etiqueta = ARCHIVOS_DE_CIERRE_EN_LA_FORMA
+    campo = por_id[ids[llave]]
+    assert (campo["tipo"], campo["etiqueta"]) == (tipo, etiqueta)
+    assert campo["requerido"] is False and campo["grupo"] is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("tareas.xml", "EXTRA_FIELDS")
+def test_los_campos_propios_estan_en_la_forma_de_chubb_opcionales_con_su_tipo_y_etiqueta_y_sin_grupo():
+    """
+    Spec 013: la forma Tareas de Chubb trae los ocho campos propios de los tipos de solicitud (con el
+    id que su operaciones_service.py usa en `fields`) y Archivos de cierre. Todos son opcionales en la
+    forma (el backend exige cada uno al tipo que lo lleva), de un tipo de campo conocido, con la
+    etiqueta de la spec y fuera de cualquier grupo (un grupo los volvería listas).
 
     Por qué importa: un campo obligatorio en la forma impide crear los tipos base; uno dentro de un
     grupo cambia la forma de la respuesta y el backend ya no lo lee.
     """
-    _, campos = _forma("tareas.xml")
+    _, campos = _forma("tareas.xml", chubb=True)
     por_id = _por_id(campos)
-    ids = {**_constantes_de_la_clase()["fields"]}
+    ids = _constantes_de_chubb()["fields"]
 
     esperados = {**CAMPOS_PROPIOS_EN_LA_FORMA, ARCHIVOS_DE_CIERRE_EN_LA_FORMA[0]: ARCHIVOS_DE_CIERRE_EN_LA_FORMA[1:]}
     for llave, (tipo, etiqueta) in esperados.items():
@@ -192,16 +249,17 @@ def test_los_campos_propios_estan_en_la_forma_opcionales_con_su_tipo_y_etiqueta_
 @pytest.mark.target("tareas.xml", "ESTADOS", "TRIP_REASONS")
 def test_los_tres_campos_de_estado_ofrecen_los_32_estados_en_orden_y_el_motivo_sus_tres_opciones():
     """
-    Spec 013, "Campos nuevos": Estado de ocurrencia, Estado origen y Estado destino son `select` con
-    los 32 estados de México, en el orden del Excel, y el valor es el nombre; Motivo de viaje es un
-    `radio` con Trabajo, Personal y Otro. La lista del backend (`ESTADOS`) es la misma.
+    Spec 013, "Campos nuevos": en la forma de Chubb, Estado de ocurrencia, Estado origen y Estado
+    destino son `select` con los 32 estados de México, en el orden del Excel, y el valor es el nombre;
+    Motivo de viaje es un `radio` con Trabajo, Personal y Otro. La lista del backend de Chubb
+    (`ESTADOS`) es la misma.
 
     Por qué importa: si el XML y el backend dijeran estados distintos, una solicitud válida se
     rechazaría en LinkaForm (o una inválida pasaría).
     """
-    _, campos = _forma("tareas.xml")
+    _, campos = _forma("tareas.xml", chubb=True)
     por_id = _por_id(campos)
-    constantes = _constantes_de_la_clase()
+    constantes = _constantes_de_chubb()
     ids = constantes["fields"]
 
     assert list(constantes["ESTADOS"]) == ESTADOS_MX
@@ -213,25 +271,26 @@ def test_los_tres_campos_de_estado_ofrecen_los_32_estados_en_orden_y_el_motivo_s
 
 @pytest.mark.unit
 @pytest.mark.target("tareas.xml", "TYPE_REGISTRY", "PRIORITIES")
-def test_tipo_ofrece_los_siete_valores_con_tarea_por_defecto_y_prioridad_sigue_igual():
+def test_tipo_ofrece_en_la_generica_los_tres_base_y_en_chubb_los_siete_con_tarea_por_defecto():
     """
-    Spec 013: el radio Tipo suma Investigación, Otro, Análisis de zona y Análisis carretero a los tres
-    de siempre (el primero sigue siendo el valor por defecto), en el orden del registro de tipos del
-    backend; Prioridad conserva sus cuatro opciones.
+    Spec 013: el radio Tipo de la forma genérica tiene solo Tarea, Correctiva y Preventiva, y el de
+    Chubb suma Investigación, Otro, Análisis de zona y Análisis carretero (el primero sigue siendo el
+    valor por defecto), cada uno en el orden del registro de tipos de su clase; Prioridad conserva sus
+    cuatro opciones en las dos.
 
     Por qué importa: el valor de Tipo es lo que LinkaForm acepta al guardar; uno que el backend
     ofrece y la forma no tiene hace fallar el alta de ese tipo.
     """
-    _, campos = _forma("tareas.xml")
-    por_id = _por_id(campos)
-    constantes = _constantes_de_la_clase()
-    ids = constantes["fields"]
-
-    assert por_id[ids["type"]]["opciones"] == TIPOS_EN_LA_FORMA
-    assert por_id[ids["type"]]["predeterminado"] == "tarea" and por_id[ids["type"]]["requerido"] is True
-    assert [(llave, tipo["label"]) for llave, tipo in constantes["TYPE_REGISTRY"].items()] == TIPOS_EN_LA_FORMA
-    assert por_id[ids["priority"]]["opciones"] == PRIORIDADES
-    assert [tuple(opcion) for opcion in constantes["PRIORITIES"]] == PRIORIDADES
+    generica, chubb = _constantes_de_la_clase(), _constantes_de_chubb()
+    ids = generica["fields"]
+    for esperados, constantes, forma in ((TIPOS_BASE, generica, _forma("tareas.xml")[1]),
+                                         (TIPOS_EN_LA_FORMA, chubb, _forma("tareas.xml", chubb=True)[1])):
+        por_id = _por_id(forma)
+        assert por_id[ids["type"]]["opciones"] == esperados
+        assert por_id[ids["type"]]["predeterminado"] == "tarea" and por_id[ids["type"]]["requerido"] is True
+        assert [(llave, tipo["label"]) for llave, tipo in constantes["TYPE_REGISTRY"].items()] == esperados
+        assert por_id[ids["priority"]]["opciones"] == PRIORIDADES
+    assert [tuple(opcion) for opcion in generica["PRIORITIES"]] == PRIORIDADES
 
 
 @pytest.mark.unit
@@ -241,7 +300,8 @@ def test_cada_id_de_fields_esta_en_model_py_con_el_mismo_valor_y_en_la_forma():
     Los ids de la forma Tareas se escriben en `Tareas.fields` (Sanic) y en `self.f.update` de
     model.py (addons). Cada llave de `fields` tiene su nombre en model.py (tabla NOMBRES_EN_MODEL de
     esta prueba), con el mismo id, y ese id es un campo de tareas.xml. En sentido contrario, todo
-    `tarea_*` de model.py es una llave de `fields`.
+    `tarea_*` de model.py es una llave de `fields`. Los ocho campos propios de Chubb no están en
+    ninguno de los dos: su clase los suma a `fields` y su forma los trae.
 
     Por qué importa: un id sumado en un solo lugar no falla en ningún lado hasta que alguien guarda
     o lee ese campo en una cuenta.
@@ -260,17 +320,33 @@ def test_cada_id_de_fields_esta_en_model_py_con_el_mismo_valor_y_en_la_forma():
 
 
 @pytest.mark.unit
-@pytest.mark.target("CONFIG_TYPES_GROUP", "CONFIG_TYPE_FIELD", "CONFIG_PRIORITY_FIELD", "configuracion_de_tareas.xml")
-def test_la_configuracion_trae_tipos_habilitados_con_tipo_responsable_y_prioridad_y_los_ids_coinciden():
+@pytest.mark.target("fields", "tareas.xml")
+def test_la_clase_de_chubb_suma_a_fields_los_campos_propios_sin_pisar_ni_repetir_ids():
     """
-    Spec 013, "Configuración por cuenta": Configuración de Tareas suma el grupo "Tipos habilitados",
-    con un renglón por tipo de solicitud: Tipo (select obligatorio con los cuatro tipos), Responsable
-    por defecto (el bloque del catálogo empleados, con sus cuatro subcampos) y Prioridad por defecto
-    (radio con las cuatro prioridades, Media por defecto). Las constantes de la clase y las llaves de
-    model.py apuntan a esos mismos ids; lo de la 002 (Roles supervisores, Rol y Administrador) sigue.
+    `fields` de la subclase de Chubb es el de la genérica más los ocho campos propios: ninguna llave
+    de la genérica cambia de id, las ocho nuevas son las de EXTRA_FIELDS y ningún id se repite;
+    todos están en la forma de Chubb.
 
-    Por qué importa: si el backend lee un id que la forma no tiene, la cuenta parece no tener tipos
-    habilitados y nadie puede crear una solicitud.
+    Por qué importa: una llave pisada o un id repetido haría leer o guardar un campo en el lugar de
+    otro sin ningún error.
+    """
+    base, chubb = _constantes_de_la_clase()["fields"], _constantes_de_chubb()["fields"]
+    _, campos = _forma("tareas.xml", chubb=True)
+
+    assert {llave: chubb[llave] for llave in base} == base
+    assert set(chubb) - set(base) == set(CAMPOS_PROPIOS_EN_LA_FORMA)
+    assert len(set(chubb.values())) == len(chubb)
+    assert set(chubb.values()) <= {campo["id"] for campo in campos}
+
+
+@pytest.mark.unit
+@pytest.mark.target("CONFIG_ROLES_GROUP", "configuracion_de_tareas.xml")
+def test_la_configuracion_generica_trae_roles_supervisores_y_no_tipos_habilitados():
+    """
+    La Configuración de Tareas genérica trae solo lo de la spec 002 (Roles supervisores, Rol y
+    Administrador), con los ids de la clase y de model.py; el grupo "Tipos habilitados" no está.
+
+    Por qué importa: las cuentas sin solicitudes no deben ver una configuración de tipos que no usan.
     """
     _, campos = _forma("configuracion_de_tareas.xml")
     por_id = _por_id(campos)
@@ -279,6 +355,31 @@ def test_la_configuracion_trae_tipos_habilitados_con_tipo_responsable_y_priorida
 
     for constante, nombre_en_model in CONSTANTES_DE_CONFIGURACION.items():
         assert en_model[nombre_en_model] == constantes[constante], constante
+        assert constantes[constante] in por_id, constante
+    assert constantes["ROL_FIELD"] in por_id
+    assert not any(constantes[constante] in por_id for constante in CONSTANTES_DE_TIPOS_HABILITADOS)
+    assert "Tipos habilitados" not in {campo["etiqueta"] for campo in campos}
+    assert not {nombre for nombre in en_model if nombre.startswith("config_tipo")}
+
+
+@pytest.mark.unit
+@pytest.mark.target("CONFIG_TYPES_GROUP", "CONFIG_TYPE_FIELD", "CONFIG_PRIORITY_FIELD", "configuracion_de_tareas.xml")
+def test_la_configuracion_de_chubb_trae_tipos_habilitados_con_tipo_responsable_y_prioridad():
+    """
+    Spec 013, "Configuración por cuenta": la Configuración de Tareas de Chubb suma el grupo "Tipos
+    habilitados", con un renglón por tipo de solicitud: Tipo (select obligatorio con los cuatro
+    tipos), Responsable por defecto (el bloque del catálogo empleados, con sus cuatro subcampos) y
+    Prioridad por defecto (radio con las cuatro prioridades, Media por defecto). Las constantes de la
+    clase apuntan a esos ids; lo de la 002 (Roles supervisores, Rol y Administrador) sigue.
+
+    Por qué importa: si el backend lee un id que la forma no tiene, la cuenta parece no tener tipos
+    habilitados y nadie puede crear una solicitud.
+    """
+    _, campos = _forma("configuracion_de_tareas.xml", chubb=True)
+    por_id = _por_id(campos)
+    constantes = _constantes_de_la_clase()
+
+    for constante in (*CONSTANTES_DE_CONFIGURACION, *CONSTANTES_DE_TIPOS_HABILITADOS):
         assert constantes[constante] in por_id, constante
     assert constantes["ROL_FIELD"] in por_id
 

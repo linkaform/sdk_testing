@@ -25,6 +25,12 @@ from .helpers import escritura, guardado, leer, mongo, quien, rechaza, reloj, re
 
 pytestmark = pytest.mark.back("sanic")
 
+
+@pytest.fixture
+def tareas(tareas_chubb):
+    """Las solicitudes de apoyo son de la cuenta Chubb: estas pruebas corren contra su clase."""
+    return tareas_chubb
+
 AREAS = {UBICACION: ["Andén 1", "Cuarto de bombas"], OTRA_UBICACION: ["Caseta 2"]}
 CON_LA_KEY = {EMPLEADO_NUEVO["user_id"], RESPONSABLE_POR_DEFECTO["user_id"]}
 PROPIOS = [nombre for juego in JUEGOS_DE_CAMPOS.values() for nombre in juego]

@@ -28,6 +28,12 @@ from .test_unit_solicitudes import AREAS, solicitud
 
 pytestmark = pytest.mark.back("sanic")
 
+
+@pytest.fixture
+def tareas(tareas_chubb):
+    """Las solicitudes de apoyo son de la cuenta Chubb: estas pruebas corren contra su clase."""
+    return tareas_chubb
+
 CAMBIOS_QUE_LE_TOCAN_A_QUIEN_ATIENDE = {
     "priority": "critica", "due_date": "2026-12-30", "root_cause": "Falta de seguimiento", "specialty": "Eléctrico",
 }

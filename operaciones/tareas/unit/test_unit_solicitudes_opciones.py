@@ -29,6 +29,12 @@ from .test_unit_solicitudes import AREAS, CON_LA_KEY, alta, alta_de_solicitud, s
 
 pytestmark = pytest.mark.back("sanic")
 
+
+@pytest.fixture
+def tareas(tareas_chubb):
+    """Las solicitudes de apoyo son de la cuenta Chubb: estas pruebas corren contra su clase."""
+    return tareas_chubb
+
 # Lo que dice cada tipo de solicitud que ofrece get_tarea_options de sus campos propios (con qué se
 # pintan y si el tipo los exige), escrito aparte de app.py.
 CAMPOS_DE_INVESTIGACION = [
