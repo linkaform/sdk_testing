@@ -7,7 +7,7 @@ Regla: entra solo si está activo, sin veto, sin suspensión, con un contrato
 vigente y con sus requerimientos **limitantes** al día, calculados en el
 momento (no con el estado guardado).
 
-Unitarios de la sección que no están en test_unit_cases.py (máximo 10):
+Unitarios de la sección que no están en test_unit_cases.py (máximo 10, ya 10):
 se corren a mano.
 """
 
@@ -53,6 +53,14 @@ def contrato(acc, inicio="2026-01-01", fin="2026-12-31", estatus_manual=None):
     if estatus_manual:
         a[f["estatus_manual"]] = opt(estatus_manual)
     return {"_id": CONTRATO_ID, "answers": a}
+
+
+def guardia(acc, mocker):
+    """`user` es una propiedad (usuario del request): se mockea en la clase."""
+    mocker.patch.object(type(acc), "user", new_callable=mocker.PropertyMock,
+                        return_value={"name": "Cuenta Caseta", "email": "g@x.com"})
+    # El nombre sale del catálogo de empleados, no de la cuenta (como "Reporta" en incidencias).
+    mocker.patch.object(acc, "_reporta_sesion", return_value="Guardia Pérez")
 
 
 def preparar(acc, mocker, contratos, filas=(), docs=(), guardadas=(), empleado=None):
@@ -228,6 +236,80 @@ def test_la_entrada_solo_se_registra_si_puede_entrar_y_avisa_si_la_bitacora_fall
     with pytest.raises(Exception) as exc:
         acc.acceso_empleado(EMPLEADO_ID, "Planta", "Caseta")
     assert "bitácora" in mensaje(exc)
+
+
+@pytest.mark.unit
+@pytest.mark.target("acceso_empleado")
+@pytest.mark.parametrize("docs_de, pendiente", [
+    (lambda acc: [], "INE: Por subir"),
+    (lambda acc: [documento(acc, opt("Aprobado"), "2026-06-14")], "INE: Vencido (vigencia 2026-06-14)"),
+])
+def test_el_guardia_autoriza_con_motivo_si_solo_faltan_documentos(accesos_no_api, mocker, docs_de, pendiente):
+    """
+    2612-1864 (Pato): el chofer trae la licencia vencida pero tiene que entrar.
+    Si lo único que falta son documentos, el guardia puede autorizar la
+    entrada con un motivo obligatorio. En la Bitácora queda un comentario con
+    quién autorizó, el motivo y los documentos pendientes. Si falla, el guardia
+    no puede dejar pasar a nadie o entra sin rastro de quién lo autorizó.
+    """
+    from .test_unit_cases import mensaje
+
+    acc = accesos_no_api
+    preparar(acc, mocker, [contrato(acc)], filas=[fila()], docs=docs_de(acc))
+    guardia(acc, mocker)
+    mocker.patch.object(acc, "validate_access_pass_location", return_value=False)
+    do_access = mocker.patch.object(acc, "_do_access", return_value={"status_code": 201, "json": {"id": "b"}})
+
+    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+    assert ev["permitido"] is False and ev["autorizable"] is True
+    assert ev["motivos_documentos"] == [pendiente] and ev["motivos_bloqueantes"] == []
+
+    with pytest.raises(Exception) as exc:
+        acc.acceso_empleado(EMPLEADO_ID, "Planta", "Caseta", autorizar=True, motivo_autorizacion="  ")
+    assert "motivo" in mensaje(exc)
+    do_access.assert_not_called()
+
+    acc.acceso_empleado(EMPLEADO_ID, "Planta", "Caseta", autorizar=True, motivo_autorizacion="Viene a descargar")
+    comentario = do_access.call_args.args[3]["comentario_acceso"][0]
+    assert comentario["tipo_de_comentario"] == "entrada"
+    assert comentario["comentario_pase"] == (
+        f"Autorizado bajo responsabilidad de Guardia Pérez. Motivo: Viene a descargar. Pendientes: {pendiente}")
+
+
+@pytest.mark.unit
+@pytest.mark.target("acceso_empleado")
+@pytest.mark.parametrize("caso, bloqueante", [
+    ("vetado", "Empleado vetado: Robo."),
+    ("desactivado", "Empleado desactivado."),
+    ("suspendido", "Suspendido sin acceso hasta 2026-06-20."),
+    ("sin_contrato", "Sin contrato vigente con esta empresa."),
+])
+def test_el_guardia_no_puede_autorizar_veto_suspension_ni_sin_contrato(accesos_no_api, mocker, caso, bloqueante):
+    """
+    Decisión de Paco (12-16): la autorización del guardia solo salta
+    documentos. Un empleado vetado, desactivado, suspendido o sin contrato
+    vigente no entra aunque el guardia autorice y escriba un motivo, aunque
+    además le falten documentos. Si falla, el guardia puede saltarse una
+    sanción o dejar entrar a alguien sin contrato.
+    """
+    from .test_unit_cases import mensaje
+
+    acc = accesos_no_api
+    contratos = [] if caso == "sin_contrato" else [contrato(acc)]
+    empleado = {"vetado": {"vetado": {"motivo": "Robo"}}, "desactivado": {"estatus": "Inactivo"}}.get(caso)
+    preparar(acc, mocker, contratos, filas=[fila()], empleado=empleado)  # además, INE sin documento
+    if caso == "suspendido":
+        acc.suspension_empleado.return_value = "2026-06-20"
+    guardia(acc, mocker)
+    do_access = mocker.patch.object(acc, "_do_access", return_value={"status_code": 201, "json": {"id": "b"}})
+
+    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+    assert ev["autorizable"] is False and ev["motivos_bloqueantes"] == [bloqueante]
+
+    with pytest.raises(Exception) as exc:
+        acc.acceso_empleado(EMPLEADO_ID, "Planta", "Caseta", autorizar=True, motivo_autorizacion="Urge")
+    assert bloqueante in mensaje(exc)
+    do_access.assert_not_called()
 
 
 @pytest.mark.unit
