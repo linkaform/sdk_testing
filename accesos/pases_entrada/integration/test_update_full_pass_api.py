@@ -3,14 +3,6 @@ from datetime import datetime, timedelta
 from pytz import timezone
 
 from ..data.pase_entrada_base_data import PASE_ENTRADA
-from account_settings import settings
-
-# TB-027: el bug de 'generar_qr' no definido en create_qr.py (ver Notion)
-# solo existe en preprod; en produccion create_qr.py funciona correctamente.
-# Usamos esto para que el xfail de ese bug aplique unicamente cuando se
-# corre contra preprod, y no marque un falso "failed" al correr en prod.
-PREPROD_HOST = 'preprod.linkaform.com'
-_es_preprod = settings.config.get('HOST') == PREPROD_HOST
 
 # La cuenta de pruebas (account_10) opera en zona horaria 'America/Santo_Domingo'
 # (confirmado en el 'timezone' que regresa la API en cada creacion de pase).
@@ -28,15 +20,6 @@ def _build_pase():
 
 @pytest.mark.integration
 @pytest.mark.prod_test
-@pytest.mark.xfail(
-    _es_preprod,
-    reason="Bug confirmado (TB-023 / TB-027): en preprod, create_qr.py usa "
-           "'generar_qr' sin importarlo (NameError), lo que hace que 'link_pass' nunca "
-           "se asigne dentro del bloque 'if link_info:' de update_full_pass, causando "
-           "UnboundLocalError. Confirmado que este bug NO reproduce en produccion "
-           "(create_qr.py si funciona ahi), por eso el xfail solo aplica en preprod.",
-    strict=True,
-)
 def test_update_full_pass_link_vacio_causa_unbound_local_error(accesos_api):
     """
     TB-023: confirma que update_full_pass no truena cuando el campo

@@ -17,6 +17,8 @@ from ..data.usuarios_data import (
     USUARIO_SIN_ROL,
     USUARIO_EMAIL_INVALIDO,
     USUARIO_USERNAME_INVALIDO,
+    USUARIO_PASSWORD_CORTA,
+    USUARIO_CON_PASSWORD,
     USUARIO_NUEVO,
     USUARIOS_FORM,
     CREADO_OK,
@@ -65,8 +67,9 @@ def test_dar_de_alta_un_usuario_sin_un_dato_obligatorio_da_error_y_no_guarda(usu
 def test_dar_de_alta_un_usuario_con_email_o_username_invalido_da_error(usuarios_admin, mocker):
     """
     TB-362: el email recibe la liga de activación y el username se usa sin
-    codificar en la URL de LinkaForm. Un email mal formado o un username con
-    espacios debe responder error sin guardar el registro.
+    codificar en la URL de LinkaForm. Un email mal formado, un username con
+    espacios o una contraseña capturada de menos de 8 caracteres debe
+    responder error sin guardar el registro.
     """
     admin = usuarios_admin
     guardar = mocker.patch.object(admin.lkf_api, "post_forms_answers")
@@ -75,6 +78,8 @@ def test_dar_de_alta_un_usuario_con_email_o_username_invalido_da_error(usuarios_
         admin.create_user(**USUARIO_EMAIL_INVALIDO)
     with pytest.raises(Exception, match="username solo puede llevar"):
         admin.create_user(**USUARIO_USERNAME_INVALIDO)
+    with pytest.raises(Exception, match="al menos 8 caracteres"):
+        admin.create_user(**USUARIO_PASSWORD_CORTA)
 
     guardar.assert_not_called()
 
@@ -102,6 +107,13 @@ def test_un_usuario_nuevo_se_guarda_en_estatus_crear_con_zona_e_idioma_por_defec
     assert answers[f["username"]] == USUARIO_NUEVO["username"]
     assert answers[f["timezone"]] == admin.TIMEZONE_DEFAULT
     assert answers[f["language"]] == admin.LANGUAGE_DEFAULT
+    # Sin contraseña capturada no se guarda: el usuario la fija con la liga del correo.
+    assert f["password"] not in answers
+
+    # Con contraseña capturada se guarda tal cual: create_user_account la usa.
+    admin.create_user(**USUARIO_CON_PASSWORD)
+    answers = guardar.call_args.args[0]["answers"]
+    assert answers[f["password"]] == USUARIO_CON_PASSWORD["password"]
 
 
 @pytest.mark.unit

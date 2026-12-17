@@ -84,13 +84,15 @@ def test_get_articulos_list(acceso_obj, mock_lista_concesionados, mock_crea_cons
     dateTo = mock_lista_concesionados.get("dateTo", "")
     filterDate = mock_lista_concesionados.get("filterDate", "")
     response = acceso_obj.get_list_articulos_concesionados(location, area, status, dateFrom=dateFrom, dateTo=dateTo, filterDate=filterDate)
-    cantidad_inicial = len(response)
-    assert isinstance(response, list)
+    # La lista viene paginada: el total está en total_records y la página en records.
+    assert isinstance(response, dict) and 'records' in response, f"Respuesta inesperada: {response}"
+    cantidad_inicial = response['total_records']
     articulo, articulo_otro = create_concesionado(acceso_obj, mock_crea_consecion, mock_crea_consecion_otro )
     response_despues = acceso_obj.get_list_articulos_concesionados(location, area, status, dateFrom=dateFrom, dateTo=dateTo, filterDate=filterDate)
-    assert len(response_despues) == cantidad_inicial + 2
-    assert response_despues[0]['folio'] == articulo_otro['json']['folio']
-    assert response_despues[1]['folio'] == articulo['json']['folio']
+    assert response_despues['total_records'] == cantidad_inicial + 2
+    registros = response_despues['records']
+    assert registros[0]['folio'] == articulo_otro['json']['folio']
+    assert registros[1]['folio'] == articulo['json']['folio']
     devolucion = complete_return_empleado(articulo['json'], mock_crea_consecion)
     if isinstance(devolucion, list):
         assert devolucion[0]['status_code'] == 202

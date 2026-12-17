@@ -112,18 +112,15 @@ def test_create_access_pass_sin_nombre_falla(accesos_api):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("campo, label_esperado", [
-    ("email", "Email"),
-    ("telefono", "Telefono"),
     ("ubicaciones", "Ubicacion"),
     ("perfil_pase", "Tipo de Visita"),
     ("visita_a", "Responsable (Visita A)"),
 ])
 def test_create_access_pass_campo_requerido_falla(accesos_api, campo, label_esperado):
     """
-    Un pase sin '{campo}' NO deberia poder crearse (campo obligatorio).
-
-    NOTA: se corrigio en app.py que SOLO 'ubicaciones, 'ubicaciones', 'perfil_pase' 
-    y 'visita_a' es obligatorio; los demas campos de este parametrize ya no deben fallar. 
+    TB-424: un pase sin '{campo}' NO deberia poder crearse (campo obligatorio).
+    Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son obligatorios; email y
+    telefono son opcionales.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -215,12 +212,12 @@ def test_create_access_pass_email_invalido_falla(accesos_api, email_invalido):
     "123456789012",    # mas de 10 digitos
     "555abc4321",      # contiene letras
     "555-444-333!",    # contiene simbolos
-    "",                # vacio
 ])
 def test_create_access_pass_telefono_invalido_falla(accesos_api, telefono_invalido):
     """
-    Un pase con telefono que no tenga exactamente 10 digitos numericos
-    NO deberia poder crearse.
+    TB-425: un pase con telefono que no tenga exactamente 10 digitos numericos
+    NO deberia poder crearse. El telefono vacio si se acepta porque es
+    opcional.
     """
     accesos_api.use_api = False
     pase = _build_pase()
