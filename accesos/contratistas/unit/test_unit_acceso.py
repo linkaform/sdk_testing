@@ -13,9 +13,7 @@ se corren a mano.
 
 import pytest
 
-from lkf_addons.accesos.contratistas_contratos import opt
-
-from ..data.contratistas_data import CLIENTE, CONTRATISTA, REQUERIMIENTO_ID
+from ..data.contratistas_data import CLIENTE, CONTRATISTA, OTRO_CLIENTE, REQUERIMIENTO_ID
 from .test_unit_cases import hoy_fijo
 
 pytestmark = pytest.mark.back("sanic")
@@ -24,8 +22,30 @@ EMPLEADO_ID = "6900000000000000000000e9"
 CONTRATO_ID = "6900000000000000000000d9"
 REQ_NO_LIMITANTE_ID = "6900000000000000000000f9"
 CONTRATOS_FORM, CUMPLIMIENTO_FORM = 9001, 9002
-PROPIA_ID = "6900000000000000000000aa"
+PROPIA_ID = CLIENTE  # la cuenta de la caseta es el cliente de sus contratos
 UNICO = {"clave": "unico", "inicio": "2026-01-01", "fin": "2026-12-31", "vence": "2026-01-01"}
+
+
+def opt(valor):
+    """lkf_addons de Sanic no existe en el contenedor de addons: se importa al usarlo."""
+    from lkf_addons.accesos.contratistas_contratos import opt as _opt
+    return _opt(valor)
+
+
+def _en(valor, ruta):
+    """Valores en `ruta` como los lee Mongo: entra a cada elemento de un grupo repetitivo."""
+    if not ruta:
+        return valor if isinstance(valor, list) else [valor]
+    if isinstance(valor, list):
+        return [x for v in valor for x in _en(v, ruta)]
+    clave, _, resto = ruta.partition(".")
+    return _en(valor[clave], resto) if isinstance(valor, dict) and clave in valor else []
+
+
+def _coincide(registro, match):
+    """Igualdad por campo, como el find de Mongo. Un operador ($in...) no se simula: falla."""
+    assert not any(isinstance(v, dict) for v in (match or {}).values()), match
+    return all(esperado in _en(registro, ruta) for ruta, esperado in (match or {}).items())
 
 
 def fila(req_id=REQUERIMIENTO_ID, nombre="INE", limitante=True):
@@ -46,13 +66,21 @@ def documento(acc, decision=None, vigencia_fin=None, req_id=REQUERIMIENTO_ID):
     return {"_id": "doc", "answers": a}
 
 
-def contrato(acc, inicio="2026-01-01", fin="2026-12-31", estatus_manual=None):
+def contrato(acc, inicio="2026-01-01", fin="2026-12-31", estatus_manual=None, cliente=CLIENTE):
     f = acc.ctr_f["contratos_de_servicio"]
-    a = {f["folio"]: "C-0001", f["inicio"]: inicio, f["fin"]: fin, f["cliente_id"]: CLIENTE,
+    a = {f["folio"]: "C-0001", f["inicio"]: inicio, f["fin"]: fin, f["cliente_id"]: cliente,
          f["empleados"]: [{f["empleado_id"]: EMPLEADO_ID}]}
     if estatus_manual:
         a[f["estatus_manual"]] = opt(estatus_manual)
     return {"_id": CONTRATO_ID, "answers": a}
+
+
+def guardada(acc, **campos):
+    """Fila de cumplimiento guardada del empleado en el contrato."""
+    f = acc.ctr_f["cumplimiento_de_requerimientos"]
+    a = {f["contrato_id"]: CONTRATO_ID, f["sujeto_empleado_id"]: EMPLEADO_ID,
+         f["requerimiento_id"]: REQUERIMIENTO_ID, f["periodo_clave"]: "unico"}
+    return {"answers": {**a, **{f[k]: v for k, v in campos.items()}}}
 
 
 def guardia(acc, mocker):
@@ -77,7 +105,9 @@ def preparar(acc, mocker, contratos, filas=(), docs=(), guardadas=(), empleado=N
     mocker.patch.object(acc, "_cum_filas_contrato", return_value=list(filas))
     mocker.patch.object(acc, "_cum_documentos", return_value=list(docs))
     tablas = {CONTRATOS_FORM: list(contratos), CUMPLIMIENTO_FORM: list(guardadas)}
-    mocker.patch.object(acc, "_ctr_find", side_effect=lambda form_id, *a, **k: tablas.get(form_id, []))
+    # Respeta el match: si el back deja de filtrar (p. ej. por cliente), el test lo ve.
+    mocker.patch.object(acc, "_ctr_find", side_effect=lambda form_id, match=None, *a, **k: [
+        r for r in tablas.get(form_id, []) if _coincide(r, match)])
 
 
 @pytest.mark.unit
@@ -119,11 +149,8 @@ def test_el_vencido_se_calcula_al_momento_aunque_la_fila_guardada_diga_cumplido(
     recálculo.
     """
     acc = accesos_no_api
-    f = acc.ctr_f["cumplimiento_de_requerimientos"]
-    guardada = {"answers": {f["requerimiento_id"]: REQUERIMIENTO_ID, f["periodo_clave"]: "unico",
-                            f["estado"]: opt("Cumplido")}}
     preparar(acc, mocker, [contrato(acc)], filas=[fila()],
-             docs=[documento(acc, opt("Aprobado"), "2026-06-14")], guardadas=[guardada])
+             docs=[documento(acc, opt("Aprobado"), "2026-06-14")], guardadas=[guardada(acc, estado=opt("Cumplido"))])
 
     ev = acc.empleado_puede_entrar(EMPLEADO_ID)
 
@@ -142,11 +169,8 @@ def test_solo_bloquean_los_limitantes_y_el_estado_manual_gana(accesos_no_api, mo
     marcó como limitantes o ignora su decisión manual.
     """
     acc = accesos_no_api
-    f = acc.ctr_f["cumplimiento_de_requerimientos"]
-    manual = {"answers": {f["requerimiento_id"]: REQUERIMIENTO_ID, f["periodo_clave"]: "unico",
-                          f["estado_manual"]: opt("No aplica")}}
     filas = [fila(), fila(REQ_NO_LIMITANTE_ID, "Curso", limitante=False)]
-    preparar(acc, mocker, [contrato(acc)], filas=filas, guardadas=[manual])
+    preparar(acc, mocker, [contrato(acc)], filas=filas, guardadas=[guardada(acc, estado_manual=opt("No aplica"))])
 
     ev = acc.empleado_puede_entrar(EMPLEADO_ID)
 
@@ -163,18 +187,23 @@ def test_solo_bloquean_los_limitantes_y_el_estado_manual_gana(accesos_no_api, mo
     ("contrato_vencido", "Sin contrato vigente con esta empresa."),
     ("pausado", "Contrato pausado."),
     ("pendiente", "Sin contrato vigente con esta empresa."),
+    ("otro_cliente", "Sin contrato vigente con esta empresa."),
 ])
 def test_no_entra_vetado_suspendido_ni_sin_contrato_vigente(accesos_no_api, mocker, caso, motivo):
     """
     Aunque sus documentos estén al día, no entra un empleado vetado,
     desactivado o con una sanción de días sin acceso vigente, ni uno que no
     tenga un contrato vigente con el cliente (sin contrato, contrato ya
-    terminado, pausado o Pendiente: el contratista aún no lo acepta). Si falla, la caseta ignora sanciones y contratos.
+    terminado, pausado o Pendiente: el contratista aún no lo acepta). Un
+    contrato vigente con otro cliente tampoco cuenta en esta caseta. Si falla,
+    la caseta ignora sanciones y contratos, o deja entrar a un contratista a
+    la caseta de cualquier cliente.
     """
     acc = accesos_no_api
     contratos = {"sin_contrato": [], "contrato_vencido": [contrato(acc, fin="2026-05-31")],
                  "pausado": [contrato(acc, estatus_manual="Pausado")],
-                 "pendiente": [contrato(acc, estatus_manual="Pendiente")]}.get(caso, [contrato(acc)])
+                 "pendiente": [contrato(acc, estatus_manual="Pendiente")],
+                 "otro_cliente": [contrato(acc, cliente=OTRO_CLIENTE)]}.get(caso, [contrato(acc)])
     empleado = {"vetado": {"vetado": {"motivo": "Robo"}}, "desactivado": {"estatus": "Inactivo"}}.get(caso)
     preparar(acc, mocker, contratos, empleado=empleado)
     if caso == "suspendido":

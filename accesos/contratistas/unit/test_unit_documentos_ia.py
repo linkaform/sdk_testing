@@ -14,9 +14,6 @@ sin vigencia vencida. Sin umbral nada cambia.
 import pytest
 import simplejson
 
-from lkf_addons.accesos.contratistas_contratos import opt
-from lkf_addons.accesos.contratistas_documentos import doc_auto_aprobable
-
 from .test_unit_cases import hoy_fijo, mensaje
 
 pytestmark = pytest.mark.back("sanic")
@@ -26,6 +23,12 @@ REQ = "6900000000000000000000r1"
 BUENA = {"legible": True, "confianza": 88, "alertas": [],
          "mapeo": {"id": REQ, "confianza": 90}, "propietario": {"id": "emp1", "confianza": 90},
          "campos": {"vigencia_fin": "2027-01-31"}}
+
+
+def opt(valor):
+    """lkf_addons de Sanic no existe en el contenedor de addons: se importa al usarlo."""
+    from lkf_addons.accesos.contratistas_contratos import opt as _opt
+    return _opt(valor)
 
 
 @pytest.mark.unit
@@ -56,6 +59,8 @@ def test_la_ia_aprueba_solo_con_umbral_confianza_y_sin_errores(cambio, umbral, a
     se pide sin que nadie los revise, o la IA aprueba en cuentas que no lo
     pidieron.
     """
+    from lkf_addons.accesos.contratistas_documentos import doc_auto_aprobable
+
     assert doc_auto_aprobable({**BUENA, **cambio}, umbral, HOY, requerimiento_id=REQ, propietario_id="emp1") is aprueba
 
 
