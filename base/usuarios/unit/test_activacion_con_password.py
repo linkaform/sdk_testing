@@ -107,10 +107,32 @@ def test_si_el_usuario_ya_estaba_activo_el_registro_pasa_a_activado(usuarios_adm
     f = admin.user_fields
     answers, mocks = registro_con_password(admin, mocker)
     mocks["activar"].return_value = {"status_code": 400, "json": {"error": "ya activo"}}
-    mocks["consultar"].return_value = {"id": USER_ID_LKF, "is_active": True}
+    mocks["consultar"].return_value = {"id": USER_ID_LKF, "username": USUARIO_NUEVO["username"], "is_active": True}
 
     res = admin.activate_with_password(record_id=REGISTRO_USUARIO, answers=answers)
 
     assert res == {"status": ESTATUS_ACTIVADO}
     mocks["consultar"].assert_called_once()
     assert mocks["registro"].call_args.kwargs["answers"] == {f["status"]: ESTATUS_ACTIVADO}
+
+
+@pytest.mark.unit
+@pytest.mark.bug(1875)
+@pytest.mark.target("activate_with_password", "_activate_lkf_user")
+def test_el_usuario_que_se_activa_sale_del_registro_guardado_no_del_payload(usuarios_admin, mocker):
+    """
+    La ruta /base/activate_with_password recibe answers del cliente: el
+    username y el Id de Usuario que se activan deben salir del registro
+    guardado, para que no sirva para activar a otro usuario.
+    """
+    admin = usuarios_admin
+    f = admin.user_fields
+    answers, mocks = registro_con_password(admin, mocker)
+    mocks["activar"].return_value = {"status_code": 202}
+    payload = dict(answers)
+    payload[f["username"]] = "otro.usuario"
+    payload[f["user_id"]] = USER_ID_LKF + 1
+
+    admin.activate_with_password(record_id=REGISTRO_USUARIO, answers=payload)
+
+    assert mocks["activar"].call_args.args[0] == USUARIO_NUEVO["username"]
