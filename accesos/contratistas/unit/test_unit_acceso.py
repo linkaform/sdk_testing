@@ -385,3 +385,45 @@ def test_el_qr_del_empleado_lleva_prefijo_y_la_caseta_lo_entiende_con_o_sin_el(a
     do_out = mocker.patch.object(acc, "do_out", return_value={"status_code": 202})
     acc.salida_empleado(f"EMP:{EMPLEADO_ID}", "Planta", "Caseta")
     do_out.assert_called_once_with(EMPLEADO_ID, "Planta", "Caseta")
+
+
+@pytest.mark.unit
+@pytest.mark.target("buscar_qr_caseta")
+def test_la_caseta_muestra_ultimos_accesos_documentos_y_equipos_del_contratista(accesos_no_api, mocker):
+    """
+    2612-1869: la caseta usa con el contratista la misma pantalla que con los
+    visitantes. Además del estatus, el QR regresa sus últimos accesos, sus
+    documentos (requerimiento, estatus y vigencia) y, por contrato, la
+    vigencia y los equipos autorizados. Un documento por requerimiento (el
+    más reciente) y, si la lista de documentos falla, la caseta sigue sin
+    ella. Si falla, el guardia no ve esos datos o no puede leer el QR.
+    """
+    acc = accesos_no_api
+    fc = acc.ctr_f["contratos_de_servicio"]
+    c = contrato(acc)
+    c["answers"][fc["equipos"]] = [{fc["equipo_id"]: "eq1", fc["equipo"]: "Taladro Bosch",
+                                    fc["equipo_clase"]: opt("Herramienta"), fc["equipo_cantidad"]: 2}]
+    preparar(acc, mocker, [c])
+    mocker.patch.object(acc, "get_list_last_user_move", return_value=[
+        {"folio": "B-1", "checkin_date": "2026-06-14 08:02:00", "checkout_date": "2026-06-14 17:40:00",
+         "duration": "9 h", "status_visita": "salida"}])
+    mocker.patch.object(acc, "DOCUMENTOS_FORM", 9003, create=True)
+    lista = mocker.patch.object(acc, "list_documentos", return_value={"items": [
+        {"id": "d1", "nombre": "ine.pdf", "requerimiento": {"id": "r1", "nombre": "INE"},
+         "estatus": "Aceptado", "vigencia_fin": "2027-01-31"},
+        {"id": "d0", "nombre": "ine_viejo.pdf", "requerimiento": {"id": "r1", "nombre": "INE"},
+         "estatus": "Vencido", "vigencia_fin": "2026-01-31"}]})
+
+    out = acc.buscar_qr_caseta(EMPLEADO_ID)
+
+    assert out["ultimos_accesos"] == [{"folio": "B-1", "entrada": "2026-06-14 08:02:00",
+                                       "salida": "2026-06-14 17:40:00", "duracion": "9 h", "estatus": "salida"}]
+    assert out["documentos"] == [{"id": "d1", "nombre": "INE", "estatus": "Aceptado", "vigencia_fin": "2027-01-31"}]
+    assert lista.call_args.kwargs["empleado_id"] == EMPLEADO_ID
+    assert out["contratos"][0]["fin"] == "2026-12-31"
+    assert out["contratos"][0]["equipos"] == [{"id": "eq1", "nombre": "Taladro Bosch", "clase": "Herramienta",
+                                               "cantidad": 2}]
+
+    lista.side_effect = Exception("sin empresa propia")
+    out = acc.buscar_qr_caseta(EMPLEADO_ID)
+    assert out["documentos"] == [] and out["es_empleado"] is True
