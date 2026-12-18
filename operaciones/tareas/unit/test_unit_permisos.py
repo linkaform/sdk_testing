@@ -189,8 +189,7 @@ def test_la_configuracion_de_tareas_da_los_roles_supervisores_y_cuales_son_admin
         {tareas.roles_obj_id: {tareas.ROL_FIELD: ["Jefe de Turno"]}},
         {tareas.roles_obj_id: {}},
     ]}}
-    tareas.cr.find_one.side_effect = None
-    tareas.cr.find_one.return_value = config
+    tareas.cr.find.return_value.sort.return_value = [config]
 
     assert tareas._config_roles() == ({"gerente", "administracion", "jefe de turno"}, {"administracion"})
     assert tareas._supervisor_roles() == {"gerente", "administracion", "jefe de turno"}
@@ -251,9 +250,11 @@ def test_es_supervisor_quien_tiene_un_rol_de_la_configuracion_y_administrador_el
     assert actor["is_admin"] is es_admin
     assert actor["user_id"] == CREADOR_ID
     assert actor["locations"] == sorted([UBICACION, OTRA_UBICACION])
+    # El alcance trae el límite de áreas de cada quien; el administrador lo salta tarea por tarea
+    # (ver _supervision), no aquí.
     assert actor["scope"] == {
         UBICACION: {"write": True, "areas": None},
-        OTRA_UBICACION: {"write": False, "areas": None if es_admin else [AREA]},
+        OTRA_UBICACION: {"write": False, "areas": [AREA]},
     }
 
 
@@ -290,7 +291,8 @@ def test_el_administrador_supervisa_todas_las_areas_de_sus_ubicaciones_pero_no_p
     mongo(tareas, roles_supervisores=(), roles_administradores=("Admin",))
     admin = tareas._actor()
     assert admin["is_admin"] is True
-    assert admin["scope"] == {UBICACION: {"write": True, "areas": None}, OTRA_UBICACION: {"write": False, "areas": None}}
+    assert admin["scope"] == {UBICACION: {"write": True, "areas": [OTRA_AREA]},
+                              OTRA_UBICACION: {"write": False, "areas": [OTRA_AREA]}}
     assert tareas._relation(en_su_area, admin) == SUPERVISOR
     assert tareas._relation(en_otra_area, admin) == SUPERVISOR
     assert tareas._relation(sin_area, admin) == SUPERVISOR
@@ -568,3 +570,139 @@ def test_las_opciones_ofrecen_de_cada_empleado_solo_su_id_y_su_nombre(tareas, mo
     opciones = tareas.get_tarea_options()
 
     assert opciones["users"] == [{"user_id": EMPLEADO_NUEVO["user_id"], "name": EMPLEADO_NUEVO["name"]}]
+
+
+def _como_actor(tareas, mocker, roles, **config):
+    """El actor `_actor()` de un usuario con esos roles, en dos ubicaciones: Planta con áreas limitadas
+    (solo OTRA_AREA) y Otra con áreas limitadas, las dos con escritura."""
+    mocker.patch.object(tareas.Employee, "get_ubicaciones_permitidas", return_value={
+        UBICACION: {"areas": [OTRA_AREA], "areas_default": [], "sin_limite": False, "es_default": False,
+                    "escritura": True},
+        OTRA_UBICACION: {"areas": [OTRA_AREA], "areas_default": [], "sin_limite": False, "es_default": False,
+                         "escritura": True},
+    })
+    mocker.patch.object(tareas.Employee, "get_roles_usuario", return_value=roles)
+    tareas.user = {**tareas.user, "user_id": SUPERVISOR_ID}
+    mongo(tareas, **config)
+    return tareas._actor()
+
+
+@pytest.mark.unit
+@pytest.mark.target("_config_role_rules", "_applicable_rules", "_supervision", "_relation", "_actor")
+def test_un_rol_es_administrador_solo_para_el_tipo_donde_esta_marcado(tareas, mocker):
+    """
+    Un renglón de "Roles supervisores" puede traer Tipo: el rol solo aplica a ese tipo de tarea.
+    Si Rondinero es administrador de Investigación y para Análisis de zona solo supervisor, quita el
+    límite de áreas en las investigaciones y lo conserva en las demás.
+
+    Por qué importa: cada tipo puede tener otro administrador; que el rol sea administrador en uno
+    no lo vuelve administrador de todos.
+    """
+    actor = _como_actor(tareas, mocker, ["Rondinero"], reglas=[
+        {"rol": "Rondinero", "admin": True, "tipo": "investigacion"},
+        {"rol": "Rondinero", "tipo": "analisis_zona"},
+    ])
+    assert actor["is_supervisor"] is True and actor["is_admin"] is True
+
+    en_otra_area = {"investigacion": tarea(tareas, "asignada", area=AREA, type="investigacion"),
+                    "analisis_zona": tarea(tareas, "asignada", area=AREA, type="analisis_zona"),
+                    "otro": tarea(tareas, "asignada", area=AREA, type="otro")}
+    # Admin de investigación: el área AREA no es de su alcance y aun así la supervisa.
+    assert tareas._relation(en_otra_area["investigacion"], actor) == SUPERVISOR
+    # De análisis de zona es solo supervisor: su límite de áreas sí aplica.
+    assert tareas._relation(en_otra_area["analisis_zona"], actor) == NADIE
+    # Un tipo sin renglón no lo supervisa.
+    assert tareas._relation(en_otra_area["otro"], actor) == NADIE
+    # Y en su área, supervisor de ambos.
+    en_su_area = tarea(tareas, "asignada", area=OTRA_AREA, type="analisis_zona")
+    assert tareas._relation(en_su_area, actor) == SUPERVISOR
+
+
+@pytest.mark.unit
+@pytest.mark.target("_config_role_rules", "_applicable_rules", "_supervision", "_relation")
+def test_un_rol_con_ubicacion_solo_aplica_en_esa_ubicacion(tareas, mocker):
+    """
+    Un renglón de rol con Ubicación solo vale en esa ubicación (sin acentos ni mayúsculas); sin
+    ubicación vale en todas. Así el mismo rol puede ser administrador en una oficina y supervisor
+    en otra.
+
+    Por qué importa: la ubicación acota hasta dónde llega el permiso de administrador.
+    """
+    actor = _como_actor(tareas, mocker, ["Gerente"], reglas=[
+        {"rol": "Gerente", "admin": True, "ubicacion": UBICACION.upper()},
+        {"rol": "Gerente"},
+    ])
+    aqui = tarea(tareas, "asignada", area=AREA)
+    alla = tarea(tareas, "asignada", ubicacion=OTRA_UBICACION, area=AREA)
+    assert tareas._relation(aqui, actor) == SUPERVISOR  # administrador aquí: sin límite de áreas
+    assert tareas._relation(alla, actor) == NADIE  # supervisor allá: solo su área
+
+
+@pytest.mark.unit
+@pytest.mark.target("_config_role_rules", "_config_records_answers")
+def test_los_roles_se_resuelven_por_renglon_del_registro_mas_reciente(tareas):
+    """
+    Los renglones de "Roles supervisores" se juntan de todos los registros: para cada (rol, tipo,
+    ubicación) manda el del registro más reciente. Quitar un rol del último registro cae al anterior, y
+    uno que el último cambia de administrador a no, queda como no.
+
+    Por qué importa: dos registros de configuración no se pisan completos.
+    """
+    mongo(tareas,
+          reglas=[{"rol": "Gerente"}],
+          reglas_anteriores=[[{"rol": "Gerente", "admin": True}, {"rol": "Rondinero", "admin": True}]])
+    rules = {r["role"]: r for r in tareas._config_role_rules()}
+    assert rules["gerente"]["admin"] is False  # manda el registro nuevo
+    assert rules["rondinero"]["admin"] is True  # solo está en el anterior
+
+
+@pytest.mark.unit
+@pytest.mark.target("_supervised_clauses", "_actor_rules")
+def test_el_filtro_de_la_lista_de_un_supervisor_respeta_tipo_y_administrador(tareas, mocker):
+    """
+    La lista de un supervisor trae lo que supervisa: un rol con Tipo solo cubre las tareas de ese tipo,
+    y donde es administrador no lleva el límite de áreas. Un rol sin Tipo cubre todos (sin filtro de
+    tipo, como antes).
+
+    Por qué importa: la lista y el permiso de cada tarea deben decir lo mismo.
+    """
+    ruta_tipo = f"answers.{tareas.fields['type']}"
+    solo_tipo = _como_actor(tareas, mocker, ["Rondinero"], reglas=[
+        {"rol": "Rondinero", "admin": True, "tipo": "correctiva"}])
+    assert tareas._supervised_clauses(solo_tipo) == [
+        {tareas._loc_path(): {"$in": sorted([UBICACION, OTRA_UBICACION])}, ruta_tipo: {"$in": ["correctiva"]}}]
+
+    todos = _como_actor(tareas, mocker, ["Gerente"], reglas=[{"rol": "Gerente"}])
+    assert tareas._supervised_clauses(todos) == [
+        {tareas._loc_path(): lugar, tareas._area_path(): {"$in": [OTRA_AREA]}}
+        for lugar in sorted([UBICACION, OTRA_UBICACION])]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_applicable_rules", "_supervision", "_relation")
+def test_la_regla_de_un_rol_en_una_ubicacion_gana_sobre_la_del_mismo_rol_sin_ubicacion(tareas, mocker):
+    """
+    Con varios roles, de cada uno manda la regla más específica que aplica a la tarea: tipo y
+    ubicación, luego el tipo sin ubicación. Guardia es administrador en general pero en esa ubicación
+    no; Supervisor de Seguridad es administrador en esa ubicación. Basta que un rol suyo sea
+    administrador donde aplica para serlo en esa tarea.
+
+    Por qué importa: la excepción de una ubicación no debe perderse por la regla general del rol.
+    """
+    reglas = [
+        {"rol": "Guardia", "admin": True},
+        {"rol": "Guardia", "ubicacion": UBICACION},
+        {"rol": "Supervisor de Seguridad", "admin": True, "ubicacion": UBICACION},
+    ]
+    en_otra_area = tarea(tareas, "asignada", area=AREA)
+    en_otra_ubicacion = tarea(tareas, "asignada", ubicacion=OTRA_UBICACION, area=AREA)
+
+    guardia = _como_actor(tareas, mocker, ["Guardia"], reglas=reglas)
+    assert tareas._relation(en_otra_area, guardia) == NADIE  # aquí Guardia no es administrador
+    assert tareas._relation(en_otra_ubicacion, guardia) == SUPERVISOR  # en las demás sí
+
+    jefe = _como_actor(tareas, mocker, ["Supervisor de Seguridad"], reglas=reglas)
+    assert tareas._relation(en_otra_area, jefe) == SUPERVISOR
+
+    ambos = _como_actor(tareas, mocker, ["Guardia", "Supervisor de Seguridad"], reglas=reglas)
+    assert tareas._relation(en_otra_area, ambos) == SUPERVISOR

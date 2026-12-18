@@ -114,10 +114,25 @@ def renglon_de_tipo(svc, tipo):
         fila[svc.emp_obj_id] = {e["name"]: tipo["responsable"]["name"], e["user_id"]: [tipo["responsable"]["user_id"]]}
     if tipo.get("prioridad"):
         fila[svc.CONFIG_PRIORITY_FIELD] = tipo["prioridad"]
+    if tipo.get("ubicacion"):
+        fila[svc.areas_obj_id] = {svc.CONFIG_LOCATION_FIELD: [tipo["ubicacion"]]}
     return fila
 
 
-def mongo(svc, roles_supervisores=(), roles_administradores=(), tipos=()):
+def renglon_de_rol(svc, regla):
+    """Renglón de "Roles supervisores": {"rol", "admin" (bool), "tipo" y "ubicacion" opcionales}."""
+    fila = {svc.roles_obj_id: {svc.ROL_FIELD: [regla["rol"]]}}
+    if regla.get("admin"):
+        fila[svc.ADMIN_FIELD] = svc.ADMIN_YES
+    if regla.get("tipo"):
+        fila[svc.ROLE_TYPE_FIELD] = regla["tipo"]
+    if regla.get("ubicacion"):
+        fila[svc.ubicaciones_salidas_obj_id] = {svc.ROLE_LOCATION_FIELD: [regla["ubicacion"]]}
+    return fila
+
+
+def mongo(svc, roles_supervisores=(), roles_administradores=(), tipos=(), registros_anteriores=(), reglas=(),
+          reglas_anteriores=()):
     """cr.find_one de la base: la configuración de Tareas (con esos roles supervisores, esos
     administradores, que son renglones con Administrador = Sí, y esos "Tipos habilitados", o sin
     registro si no hay ninguno) y, para cualquier otra búsqueda, la versión nueva de la tarea que
@@ -127,12 +142,20 @@ def mongo(svc, roles_supervisores=(), roles_administradores=(), tipos=()):
     filas = [{svc.roles_obj_id: {svc.ROL_FIELD: [rol]}} for rol in roles_supervisores]
     filas += [{svc.roles_obj_id: {svc.ROL_FIELD: [rol]}, svc.ADMIN_FIELD: svc.ADMIN_YES}
               for rol in roles_administradores]
+    filas += [renglon_de_rol(svc, regla) for regla in reglas]
     if filas:
         respuestas[svc.CONFIG_ROLES_GROUP] = filas
     if tipos:
         respuestas[svc.CONFIG_TYPES_GROUP] = [renglon_de_tipo(svc, tipo) for tipo in tipos]
     if respuestas:
         config = {"answers": respuestas}
+    # Registros de configuración más viejos (del más nuevo al más antiguo): cada uno es una lista de
+    # tipos, como `tipos`. Solo los lee _types_enabled, que junta los renglones de todos.
+    viejos = [{"answers": {svc.CONFIG_TYPES_GROUP: [renglon_de_tipo(svc, t) for t in tipos_viejos]}}
+              for tipos_viejos in registros_anteriores]
+    viejos += [{"answers": {svc.CONFIG_ROLES_GROUP: [renglon_de_rol(svc, r) for r in reglas_viejas]}}
+               for reglas_viejas in reglas_anteriores]
+    svc.cr.find.return_value.sort.return_value = [r for r in [config, *viejos] if r]
 
     def find_one(filtro, *args, **kwargs):
         if filtro.get("form_id") == svc.config_form:

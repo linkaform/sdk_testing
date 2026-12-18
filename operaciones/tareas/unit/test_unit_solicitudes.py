@@ -504,3 +504,53 @@ def test_los_tipos_habilitados_salen_del_registro_mas_reciente_de_la_configuraci
         "investigacion": {"responsible": {"user_id": EMPLEADO_NUEVO["user_id"], "name": EMPLEADO_NUEVO["name"]},
                           "priority": "media"},
     }
+
+
+@pytest.mark.unit
+@pytest.mark.target("_types_enabled", "_setup_for", "_config_records_answers")
+def test_los_tipos_habilitados_se_resuelven_por_renglon_del_registro_mas_reciente_y_por_ubicacion(tareas):
+    """
+    Los renglones de "Tipos habilitados" se juntan de todos los registros de la configuración: para
+    cada (tipo, ubicación) manda el del registro más reciente que lo tenga, así que quitar un tipo del
+    último registro cae al anterior. Un renglón sin ubicación es genérico; con ubicación solo rige en
+    esa, y gana sobre el genérico.
+
+    Por qué importa: dos registros de configuración no se pisan completos, y un tipo puede tener otro
+    responsable en una oficina sin repetirlo en todas.
+    """
+    mongo(tareas,
+          tipos=[{"tipo": "otro", "responsable": EMPLEADO_NUEVO, "prioridad": "alta"},
+                 {"tipo": "investigacion", "responsable": EMPLEADO_NUEVO, "prioridad": "baja",
+                  "ubicacion": "OFI MEXICALI"}],
+          registros_anteriores=[
+              [{"tipo": "investigacion", "responsable": RESPONSABLE_POR_DEFECTO, "prioridad": "alta"},
+               {"tipo": "otro", "responsable": RESPONSABLE_POR_DEFECTO, "prioridad": "baja"}]])
+    enabled = tareas._types_enabled()
+
+    # "otro" lo define el registro nuevo; "investigacion" genérico cae al registro anterior.
+    assert enabled["otro"]["priority"] == "alta"
+    assert enabled["investigacion"]["priority"] == "alta"
+    assert enabled["investigacion"]["responsible"]["user_id"] == RESPONSABLE_POR_DEFECTO["user_id"]
+    assert enabled["investigacion"]["locations"]["OFI MEXICALI"]["priority"] == "baja"
+    assert "locations" not in enabled["otro"]
+
+    # En su ubicación manda el renglón con ubicación; en cualquier otra, el genérico.
+    assert tareas._setup_for(enabled["investigacion"], "OFI MEXICALI")["priority"] == "baja"
+    assert tareas._setup_for(enabled["investigacion"], "OFI TIJUANA")["priority"] == "alta"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_setup_for", "_types_enabled")
+def test_un_tipo_con_renglones_solo_de_ubicacion_no_rige_en_otras(tareas):
+    """
+    Si un tipo solo trae renglones con ubicación, no tiene genérico: en esas ubicaciones rige, en las
+    demás no está habilitado (_setup_for regresa None).
+
+    Por qué importa: crear una solicitud en una oficina sin renglón no debe usar el responsable de otra.
+    """
+    mongo(tareas, tipos=[{"tipo": "analisis_zona", "responsable": EMPLEADO_NUEVO, "prioridad": "alta",
+                          "ubicacion": "OFI MEXICALI"}])
+    entry = tareas._types_enabled()["analisis_zona"]
+    assert "responsible" not in entry
+    assert tareas._setup_for(entry, "OFI MEXICALI")["priority"] == "alta"
+    assert tareas._setup_for(entry, "OFI TIJUANA") is None

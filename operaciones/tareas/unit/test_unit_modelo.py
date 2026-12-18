@@ -69,9 +69,12 @@ NOMBRES_EN_MODEL = {
 CONSTANTES_DE_CONFIGURACION = {
     "CONFIG_ROLES_GROUP": "config_roles_supervisores",
     "ADMIN_FIELD": "config_rol_administrador",
+    "ROLE_TYPE_FIELD": "config_rol_tipo",
+    "ROLE_LOCATION_FIELD": "config_rol_ubicacion",
 }
 # Los ids de "Tipos habilitados" los lee la clase genérica pero solo los trae la forma de Chubb.
-CONSTANTES_DE_TIPOS_HABILITADOS = ("CONFIG_TYPES_GROUP", "CONFIG_TYPE_FIELD", "CONFIG_PRIORITY_FIELD")
+CONSTANTES_DE_TIPOS_HABILITADOS = ("CONFIG_TYPES_GROUP", "CONFIG_TYPE_FIELD", "CONFIG_PRIORITY_FIELD",
+                                   "CONFIG_LOCATION_FIELD")
 
 
 # ---- lectura de los archivos ----

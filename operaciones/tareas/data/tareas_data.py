@@ -9,6 +9,7 @@ FORM_TAREAS = 130010
 EMP_OBJ_ID = "6b1c00000000000000000a01"
 AREAS_OBJ_ID = "6b1c00000000000000000a02"
 ROLES_OBJ_ID = "6b1c00000000000000000a03"
+UBICACIONES_SALIDAS_OBJ_ID = "6b1c00000000000000000a06"
 
 # Ids de la cuenta que la clase lee con lkm.* (propiedades): en las pruebas son fijos.
 IDS_CUENTA = {
@@ -18,6 +19,7 @@ IDS_CUENTA = {
     "emp_obj_id": EMP_OBJ_ID,
     "areas_obj_id": AREAS_OBJ_ID,
     "roles_obj_id": ROLES_OBJ_ID,
+    "ubicaciones_salidas_obj_id": UBICACIONES_SALIDAS_OBJ_ID,
     "menus_obj_id": "6b1c00000000000000000a04",
     "empleados_cat": {"id": 1, "obj_id": EMP_OBJ_ID},
     "specialties_cat": {"id": 2, "obj_id": "6b1c00000000000000000a05"},
