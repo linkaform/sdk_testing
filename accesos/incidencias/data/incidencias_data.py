@@ -79,8 +79,12 @@ EDICION_CATALOGO = {"categoria": "Incidentes de tránsito", "incidencia": "Choqu
 # Lo que manda editar desde el detalle: no trae la liga a la falla.
 EDICION_SIN_LIGA = {"comentario_incidencia": "Se agregó la descripción del choque", "estatus": "cerrado"}
 
+# Placas que manda quien edita una incidencia de robo de vehículo.
+PLACAS_CORREGIDAS = "QA-INC-002"
+
 # Incidencia que el guardia captura como texto libre en el check de un rondín.
 INCIDENCIA_DE_RONDIN = "Puerta del almacén abierta"
+COMENTARIO_DE_RONDIN = "Se encontró abierta en el recorrido"
 FOLIO_CHECK_RONDIN = "512-10"
 
 # Incidencia guardada sin prioridad (registros viejos o creados desde un rondín).
