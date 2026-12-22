@@ -58,10 +58,12 @@ class Forma:
     def cambiar(self, answers, _form, record_id):
         for i in record_id:
             self.rows[i]["answers"].update(answers)
+        return {"status_code": 202}
 
     def borrar(self, data):
         for uri in data["deleted_objects"]:
             del self.rows[uri.rstrip("/").split("/")[-1]]
+        return [(0, {"status_code": 202})]
 
     def recalcular(self, rec, cache):
         acc = self.acc
