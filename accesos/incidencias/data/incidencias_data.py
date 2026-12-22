@@ -142,3 +142,6 @@ USUARIO_ASIGNADO = {"id": 30069, "nombre": "Caseta 3 (químicos)", "email": "cas
 OTRO_USUARIO_ID = 30070
 INCIDENCIA_ASIGNADA = {**INCIDENCIA_CON_FALLA, "asignado_a": USUARIO_ASIGNADO["nombre"], "asignado_a_id": USUARIO_ASIGNADO["id"]}
 INCIDENCIA_AJENA_ASIGNADA = {**INCIDENCIA_ASIGNADA, "puede_editar": False}
+
+# Incidencia que ya tiene tags (2612-1908)
+INCIDENCIA_CON_TAGS = {**INCIDENCIA_CON_FALLA, "tags": ["Rutina"]}
