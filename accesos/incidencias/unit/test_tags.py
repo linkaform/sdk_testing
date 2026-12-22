@@ -74,6 +74,19 @@ def test_editar_sin_mandar_los_tags_los_conserva(accesos_no_api, mocker, puede_e
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("conservar_datos", [False, True])
+@pytest.mark.parametrize("tags", [[], ["Otro"]])
+def test_sin_permiso_de_edicion_no_cambia_los_tags(accesos_no_api, mocker, tags, conservar_datos):
+    """La web y la app mandan la incidencia completa: quien no la puede editar no quita ni cambia sus tags."""
+    acc = accesos_no_api
+    mocks = editar_simulado(acc, mocker, antes={**INCIDENCIA_CON_TAGS, "puede_editar": False})
+
+    acc.update_incidence({"estatus": "cerrado", "tags": tags}, FOLIO_INCIDENCIA, conservar_datos=conservar_datos)
+
+    assert _tags(acc, mocks["guardar"]) == INCIDENCIA_CON_TAGS["tags"]
+
+
+@pytest.mark.unit
 def test_agregar_seguimiento_conserva_los_tags(accesos_no_api, mocker):
     """Un seguimiento guarda el registro completo: no debe borrar los tags de la incidencia."""
     acc = accesos_no_api
