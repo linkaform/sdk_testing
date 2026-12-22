@@ -42,7 +42,9 @@ def test_cerrar_una_incidencia_abierta_calcula_el_tiempo_al_cierre(accesos_no_ap
 
     res = acc._tiempo_cierre_answers(dict(INCIDENCIA_ANTES), "cerrado")
 
-    assert res == {acc.incidence_fields["tiempo_transcurrido_cierre"]: TIEMPO_CIERRE_CALCULADO}
+    f = acc.incidence_fields
+    assert res[f["tiempo_transcurrido_cierre"]] == TIEMPO_CIERRE_CALCULADO
+    assert res[f["fecha_cierre"]], "Al cerrar no se guardó la fecha de cierre"
 
 
 @pytest.mark.unit
