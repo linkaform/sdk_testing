@@ -49,7 +49,7 @@ def _coincide(registro, match):
 
 
 def fila(req_id=REQUERIMIENTO_ID, nombre="INE", limitante=True):
-    return {"periodo": UNICO, "limitante": limitante,
+    return {"periodo": UNICO, "limitante": limitante, "contrato": {"id": CONTRATO_ID},
             "requerimiento": {"id": req_id, "nombre": nombre},
             "sujeto": {"tipo": "Persona", "empresa": {"id": CONTRATISTA}, "empleado": {"id": EMPLEADO_ID}}}
 
