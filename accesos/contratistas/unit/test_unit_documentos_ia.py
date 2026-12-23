@@ -15,6 +15,8 @@ criterio que no se cumple) o deja Pendiente con el motivo para el revisor.
 Sin umbral nada cambia. Una persona puede cambiar después lo que decidió la IA.
 """
 
+import threading
+
 import pytest
 import simplejson
 
@@ -673,3 +675,123 @@ def test_el_motivo_de_un_rechazo_de_la_ia_si_viaja_al_contratista(accesos_no_api
     f = accesos_no_api.ctr_f["documentos_de_cumplimiento"]
     va = aprobacion_que_viaja(accesos_no_api, mocker, "Rechazado")
     assert va[f["aprobacion_revisor"]] == "IA (75 %)" and va[f["aprobacion_motivo"]] == "Nota"
+
+
+def se_revisa_lo_que_subio(acc, mocker, dueno="ctr1", compartido=("cli1",), umbral=80, revisor=None):
+    """
+    Un contratista que trabaja dentro de la cuenta del cliente sube su documento
+    ahí mismo: no pasa por la sync y antes la IA nunca lo revisaba. Con el umbral
+    prendido se revisa igual que los que llegan de otra cuenta, y con la sesión de
+    quien lo subió (sin ella LinkaForm rechaza el guardado). Regresa el id que
+    revisó la IA o None.
+    """
+    from linkaform_api.request_context import get_current_jwt_raw, set_current_user
+
+    set_current_user({"user_id": 1}, "jwt-del-que-subio")
+    acc.get_umbral_ia.return_value = {"umbral": umbral}
+    f = acc.ctr_f["documentos_de_cumplimiento"]
+    mocker.patch.object(acc, "DOCUMENTOS_FORM", 1, create=True)
+    mocker.patch.object(acc, "_ctr_get", return_value={"_id": "d1", "answers": {
+        f["aprobaciones"]: [{f["aprobacion_cliente_id"]: "cli1", f["aprobacion_revisor"]: revisor}]}})
+    termino, visto = threading.Event(), []
+
+    def revisar(documento_id):
+        visto.append((documento_id, get_current_jwt_raw()))
+        termino.set()
+
+    mocker.patch.object(acc, "aprobar_documento_ia_y_avisar", side_effect=revisar)
+    acc._ia_si_es_mi_contratista({"id": "d1", "dueno": {"tipo": "Empresa", "empresa": {"id": dueno, "nombre": ""}},
+                                  "compartido_con": [{"id": c, "nombre": ""} for c in compartido]})
+    termino.wait(2 if dueno != "cli1" and "cli1" in compartido and umbral and not revisor else 0.2)
+    set_current_user({}, None)
+    if not visto:
+        return None
+    assert visto[0][1] == "jwt-del-que-subio", "El hilo perdió la sesión de quien subió el documento"
+    return visto[0][0]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_ia_si_es_mi_contratista")
+def test_la_ia_revisa_lo_que_un_contratista_sube_en_la_cuenta_del_cliente(cliente_con_umbral, mocker):
+    """El caso principal: es de un contratista y está compartido con la cuenta."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker) == "d1"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_ia_si_es_mi_contratista")
+def test_la_ia_no_revisa_los_documentos_de_la_propia_cuenta(cliente_con_umbral, mocker):
+    """La cuenta no se aprueba a sí misma."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker, dueno="cli1") is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("_ia_si_es_mi_contratista")
+def test_la_ia_no_revisa_lo_que_no_se_compartio_con_la_cuenta(cliente_con_umbral, mocker):
+    """El contratista lo compartió con otro cliente."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker, compartido=("cli2",)) is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("_ia_si_es_mi_contratista")
+def test_la_ia_no_revisa_lo_subido_en_la_cuenta_con_el_umbral_apagado(cliente_con_umbral, mocker):
+    """Sin umbral no se gasta IA."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker, umbral=None) is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("_ia_si_es_mi_contratista")
+def test_la_ia_no_vuelve_a_leer_lo_que_ya_dejo_pendiente(cliente_con_umbral, mocker):
+    """Compartirlo con otro cliente no cambia el archivo: leerlo otra vez es gasto de más."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker, revisor="IA (60 %)") is None
+
+
+def lanza_la_ia(acc, mocker, metodo, *args, falla=False):
+    """Corre `metodo` con el guardado de la clase base simulado y regresa (lo que
+    respondió, los documentos que pasó a la IA)."""
+    base = next(c for c in type(acc).__mro__ if metodo in vars(c) and "contratistas_documentos" in c.__module__)
+    mocker.patch.object(base, metodo, return_value={"id": "d1"})
+    mocker.patch.object(acc, "_sync_en_fondo")
+    ia = mocker.patch.object(acc, "_ia_si_es_mi_contratista", side_effect=RuntimeError("sin red") if falla else None)
+    ia.__name__ = "ia"
+    return getattr(acc, metodo)(*args), [c.args[0] for c in ia.call_args_list]
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento")
+def test_subir_un_documento_lo_pasa_a_la_ia(accesos_no_api, mocker):
+    """Sin esta llamada los documentos subidos en la cuenta nunca se revisan solos."""
+    assert lanza_la_ia(accesos_no_api, mocker, "upload_documento", {})[1] == [{"id": "d1"}]
+
+
+@pytest.mark.unit
+@pytest.mark.target("update_compartido_documento")
+def test_compartir_un_documento_lo_pasa_a_la_ia(accesos_no_api, mocker):
+    """Se subió sin compartir y después se compartió con la cuenta."""
+    assert lanza_la_ia(accesos_no_api, mocker, "update_compartido_documento", "d1", [])[1] == [{"id": "d1"}]
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento")
+def test_una_falla_al_lanzar_la_ia_no_tumba_la_subida(accesos_no_api, mocker):
+    """
+    El documento ya se guardó: si responde error, la persona lo vuelve a subir y
+    queda duplicado.
+    """
+    assert lanza_la_ia(accesos_no_api, mocker, "upload_documento", {}, falla=True)[0] == {"id": "d1"}
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_documento")
+def test_el_contratista_no_ve_que_la_ia_lo_dejo_pendiente(accesos_no_api):
+    """La nota, el revisor y la fecha de un Pendiente son solo para el cliente que decide."""
+    acc = accesos_no_api
+    f = acc.ctr_f["documentos_de_cumplimiento"]
+    rec = {"_id": "d1", "answers": {f["aprobaciones"]: [{
+        f["aprobacion_cliente_id"]: "cli1", f["aprobacion_decision"]: "pendiente", f["aprobacion_motivo"]: "dudas",
+        f["aprobacion_revisor"]: "IA (60 %)", f["aprobacion_fecha"]: "2026-06-15 10:00:00"}]}}
+
+    def ve(empresa):
+        return {"revisor", "fecha", "motivo"} & set(acc.doc_out(rec, empresa)["aprobaciones"][0])
+
+    assert ve("cli1") == {"revisor", "fecha", "motivo"}
+    assert ve("ctr1") == set()

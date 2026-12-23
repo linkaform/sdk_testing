@@ -126,6 +126,7 @@ def vigencia_de_la_version_nueva(acc, mocker, **extra):
     mocker.patch.object(acc, "_doc_version", return_value={})
     mocker.patch.object(acc, "_doc_recalcular")
     mocker.patch.object(acc, "get_documento", return_value={})
+    mocker.patch.object(acc, "get_umbral_ia", return_value={"umbral": None})
     patch = mocker.patch.object(acc, "_ctr_patch")
 
     acc.upload_documento({"archivo": {"name": "licencia_v2.pdf", "file_url": "https://f001.backblazeb2.com/x.pdf"},
