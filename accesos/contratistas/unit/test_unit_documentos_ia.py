@@ -401,7 +401,7 @@ def test_los_criterios_se_leen_del_requerimiento_guardado(accesos_no_api, mocker
         f["criterios"]: [{f["criterio"]: "Trae la edad"}, {f["criterio"]: "  "}, {}]}}])
 
     assert acc._dia_requerimientos() == [{"id": REQ, "nombre": "Licencia", "ambito": "Persona",
-                                          "criterios": ["Trae la edad"]}]
+                                          "criterios": ["Trae la edad"], "prompt_ia": ""}]
 
 
 @pytest.mark.unit
