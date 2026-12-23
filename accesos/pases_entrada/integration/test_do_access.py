@@ -182,13 +182,18 @@ def test_do_access_ubicacion_no_valida(acceso_obj, mock_pase_do_access):
 @pytest.mark.integration
 def test_do_access_pase_vencido(acceso_obj, mock_pase_do_access):
     """
-    Un pase cuya fecha_desde_hasta ya pasó queda en estatus 'vencido' y
+    TB-426: un pase activo cuya vigencia ya pasó queda en estatus 'vencido' y
     do_access debe rechazarlo, para evitar que un pase caduco se siga usando.
+    Como ya no se puede crear un pase con fechas pasadas, se crea vigente y
+    después se editan sus fechas al pasado.
     """
-    pase = copy.deepcopy(mock_pase_do_access)
-    pase["fecha_desde_visita"] = fecha_str(-5)
-    pase["fecha_desde_hasta"] = fecha_str(-1)
-    folio = crear_pase(acceso_obj, pase)
+    folio = crear_pase(acceso_obj, mock_pase_do_access)
+    completar_pase_activo(acceso_obj, folio)
+    response = acceso_obj.update_pass({
+        "fecha_desde_visita": fecha_str(-5),
+        "fecha_desde_hasta": fecha_str(-1),
+    }, folio)
+    assert response.get('status_code') == 202, f"No se pudieron editar las fechas del pase {folio}: {response}"
 
     detalle = acceso_obj.get_detail_access_pass(folio)
     assert detalle.get('estatus') == 'vencido'

@@ -212,14 +212,16 @@ def test_si_la_edicion_no_se_guarda_no_registra_historial(accesos_no_api, mocker
 def test_reabrir_una_incidencia_cerrada_limpia_el_tiempo_al_cierre(accesos_no_api):
     """
     TB-287: si una incidencia cerrada se reabre, "Tiempo transcurrido al
-    cierre" se limpia; se vuelve a calcular cuando se cierre otra vez.
+    cierre" y "Fecha y hora de cierre" se limpian; se vuelven a calcular
+    cuando se cierre otra vez.
     """
     acc = accesos_no_api
     antes = {**INCIDENCIA_ANTES, "estatus": "cerrado", "tiempo_transcurrido_cierre": TIEMPO_CIERRE_GUARDADO}
 
     res = acc._tiempo_cierre_answers(antes, "abierto")
 
-    assert res == {acc.incidence_fields["tiempo_transcurrido_cierre"]: ""}
+    f = acc.incidence_fields
+    assert res == {f["tiempo_transcurrido_cierre"]: "", f["fecha_cierre"]: ""}
 
 
 @pytest.mark.unit

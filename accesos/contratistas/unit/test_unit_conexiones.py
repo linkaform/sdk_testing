@@ -52,29 +52,52 @@ def preparar(acc, mocker, vieja_contratista, estado, cuenta_remota=CUENTA, cuent
     return nueva
 
 
-@pytest.mark.unit
-@pytest.mark.target("_cnx_otra_relacion_conectada")
-@pytest.mark.parametrize("vieja_contratista, estado, cuenta_remota, esperado", [
-    (OTRA_EMPRESA, "Aceptada", CUENTA, "R-0001"),     # la cuenta ya está como otra empresa (CT-0001 vs CT-0003)
-    (CONTRATISTA, "Aceptada", CUENTA, "R-0001"),      # misma empresa, relación duplicada
-    (OTRA_EMPRESA, "Suspendida", CUENTA, "R-0001"),   # suspendida sigue siendo esa cuenta
-    (OTRA_EMPRESA, "Invitada", CUENTA, None),         # nadie ha aceptado: gana el primero que canjea
-    (CONTRATISTA, "Aceptada", "99", None),            # la otra relación es con otra cuenta
-])
-def test_canje_rechaza_una_segunda_relacion_del_mismo_cliente_con_la_misma_cuenta(
-        accesos_no_api, mocker, vieja_contratista, estado, cuenta_remota, esperado):
+def relacion_que_estorba(acc, mocker, vieja_contratista, estado, cuenta_remota=CUENTA):
     """
     Hallazgo 1 del ensayo: si el cliente ya está conectado con la cuenta del
     contratista por otra relación (Aceptada o Suspendida), el canje de una
     relación nueva se rechaza y dice cuál usar. Allá las dos relaciones serían
     el mismo par cliente/contratista y los contratos y documentos se iban por
     la vieja o se rechazaban. Si falla, se puede volver a armar una conexión
-    que no sincroniza.
+    que no sincroniza. Regresa el folio de la relación vieja, o None.
     """
-    acc = accesos_no_api
     nueva = preparar(acc, mocker, vieja_contratista, estado, cuenta_remota)
+    return acc._cnx_otra_relacion_conectada(nueva, CUENTA)
 
-    assert acc._cnx_otra_relacion_conectada(nueva, CUENTA) == esperado
+
+@pytest.mark.unit
+@pytest.mark.target("_cnx_otra_relacion_conectada")
+def test_canje_rechaza_si_la_cuenta_ya_esta_conectada_como_otra_empresa(accesos_no_api, mocker):
+    """La misma cuenta dada de alta dos veces (CT-0001 y CT-0003)."""
+    assert relacion_que_estorba(accesos_no_api, mocker, OTRA_EMPRESA, "Aceptada") == "R-0001"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cnx_otra_relacion_conectada")
+def test_canje_rechaza_una_relacion_duplicada_con_la_misma_empresa(accesos_no_api, mocker):
+    """Dos relaciones del cliente con la misma empresa."""
+    assert relacion_que_estorba(accesos_no_api, mocker, CONTRATISTA, "Aceptada") == "R-0001"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cnx_otra_relacion_conectada")
+def test_canje_rechaza_si_la_otra_relacion_esta_suspendida(accesos_no_api, mocker):
+    """Suspendida sigue siendo esa cuenta."""
+    assert relacion_que_estorba(accesos_no_api, mocker, OTRA_EMPRESA, "Suspendida") == "R-0001"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cnx_otra_relacion_conectada")
+def test_canje_pasa_si_la_otra_relacion_solo_esta_invitada(accesos_no_api, mocker):
+    """Nadie ha aceptado: gana el primero que canjea."""
+    assert relacion_que_estorba(accesos_no_api, mocker, OTRA_EMPRESA, "Invitada") is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cnx_otra_relacion_conectada")
+def test_canje_pasa_si_la_otra_relacion_es_con_otra_cuenta(accesos_no_api, mocker):
+    """La relación vieja está conectada con la cuenta 99."""
+    assert relacion_que_estorba(accesos_no_api, mocker, CONTRATISTA, "Aceptada", "99") is None
 
 
 @pytest.mark.unit
@@ -217,3 +240,193 @@ def test_el_usuario_de_relacion_no_choca_entre_clientes_del_mismo_contratista():
         "El contratista genera el mismo usuario para dos clientes"
     assert _usuario("10", "17372", "R-0001") != _usuario("17372", "10", "R-0001")
     assert len(_usuario("1" * 40, "2" * 40, "R-0001")) < 75
+
+
+# ------------------------------------------- mismo _id de empresa (12-14)
+
+NUEVO = "6900000000000000000000a9"   # _id de la empresa propia en la cuenta del contratista
+SUB = "6900000000000000000000b1"
+F_EMP, F_REL, F_CTR, F_DOC, F_CUM, F_EMPL = 101, 102, 104, 105, 106, 107
+
+
+def cuenta_cliente(acc, mocker, ocupado=None):
+    """126 con el contratista dado de alta con nuestro _id (CONTRATISTA) y todo
+    lo que lo referencia. Regresa (registros por forma, sync_yo_remoto)."""
+    from types import SimpleNamespace
+
+    F = acc.ctr_f
+    fe, fr, fc = F["empresas"], F["relaciones_entre_empresas"], F["contratos_de_servicio"]
+    fd, fcu, fem = F["documentos_de_cumplimiento"], F["cumplimiento_de_requerimientos"], F["empleados"]
+    for nombre, valor in (("EMPRESAS_FORM", F_EMP), ("RELACIONES_FORM", F_REL), ("CONTRATOS_FORM", F_CTR),
+                          ("DOCUMENTOS_FORM", F_DOC), ("CUMPLIMIENTO_FORM", F_CUM),
+                          ("MANTENIMIENTOS_FORM", None), ("SANCIONES_FORM", None)):
+        mocker.patch.object(acc, nombre, valor, create=True)
+    mocker.patch.object(acc, "Employee", SimpleNamespace(EMPLEADOS=F_EMPL), create=True)
+    mocker.patch.object(acc, "AF", SimpleNamespace(ACTIVOS_FIJOS=None), create=True)
+    empresa = {"_id": CONTRATISTA, "answers": {fe["folio"]: "CT-0001", fe["razon_social"]: "Transportes"}}
+    datos = {
+        F_REL: [{"_id": "rel", "answers": {fr["cliente_id"]: CLIENTE, fr["contratista_id"]: CONTRATISTA}},
+                {"_id": "sub", "answers": {fr["cliente_id"]: CONTRATISTA, fr["contratista_id"]: SUB}}],
+        F_CTR: [{"_id": "ctr", "answers": {fc["cliente_id"]: CLIENTE, fc["contratista_id"]: CONTRATISTA}},
+                {"_id": "ajeno", "answers": {fc["cliente_id"]: CLIENTE, fc["contratista_id"]: SUB}}],
+        F_DOC: [{"_id": "doc", "answers": {fd["dueno_empresa_id"]: CONTRATISTA,
+                                           fd["compartido_con"]: [{fd["compartido_con_id"]: CLIENTE}]}},
+                {"_id": "doc_sub", "answers": {fd["dueno_empresa_id"]: SUB,
+                                               fd["compartido_con"]: [{fd["compartido_con_id"]: CONTRATISTA},
+                                                                      {fd["compartido_con_id"]: CLIENTE}],
+                                               fd["aprobaciones"]: [{fd["aprobacion_cliente_id"]: CONTRATISTA}]}}],
+        F_CUM: [{"_id": "fila", "answers": {fcu["sujeto_empresa_id"]: CONTRATISTA}}],
+        F_EMPL: [{"_id": "cesar", "answers": {fem["empresa_id"]: CONTRATISTA}}],
+    }
+    mocker.patch.object(acc, "_ctr_get", side_effect=lambda form, _id: empresa if (form, str(_id)) == (F_EMP, CONTRATISTA) else None)
+    mocker.patch.object(acc, "_ctr_find", side_effect=lambda form, match=None, **kw: datos.get(form, []))
+    mocker.patch.object(acc, "cr", mocker.Mock(find_one=mocker.Mock(return_value=ocupado)), create=True)
+    yo = mocker.Mock()
+    mocker.patch.object(acc, "sync_yo_remoto", return_value=yo)
+    return empresa, yo
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_el_cliente_adopta_el_id_de_la_empresa_del_contratista(accesos_no_api, mocker):
+    """
+    Junta del 2026-12-11 (Pato): el contrato debe traer los mismos ids en las
+    dos cuentas, pero contratista_id era el CT del cliente en una y la empresa
+    propia en la otra. Al conectarse, el cliente le pone a su CT el _id de la
+    empresa del contratista y repunta relaciones (también donde es cliente de
+    un subcontratista), contratos, documentos (dueño, compartido y
+    aprobaciones), cumplimiento y empleados. Si falla, quedan referencias al
+    CT viejo y esos registros dejan de verse en Contratistas.
+    """
+    acc = accesos_no_api
+    F = acc.ctr_f
+    fe, fr, fc = F["empresas"], F["relaciones_entre_empresas"], F["contratos_de_servicio"]
+    fd = F["documentos_de_cumplimiento"]
+    empresa, yo = cuenta_cliente(acc, mocker)
+
+    simulado = acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10", simular=True)
+    assert simulado["registros"] == 7
+    assert not yo.method_calls, "simular escribió en la cuenta"
+
+    acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+    yo.upsert.assert_called_once_with(F_EMP, NUEVO, {**empresa["answers"], fe["cuenta_id"]: "10"}, "cambiar_id_empresa")
+    escritos = {c.args[1]: c.args[2] for c in yo.reemplazar.call_args_list}
+    assert set(escritos) == {"rel", "sub", "ctr", "doc", "doc_sub", "fila", "cesar"}, "Se tocó un registro ajeno"
+    assert escritos["rel"][fr["contratista_id"]] == NUEVO and escritos["rel"][fr["cliente_id"]] == CLIENTE
+    assert escritos["sub"][fr["cliente_id"]] == NUEVO
+    assert escritos["ctr"][fc["contratista_id"]] == NUEVO
+    assert [x[fd["compartido_con_id"]] for x in escritos["doc_sub"][fd["compartido_con"]]] == [NUEVO, CLIENTE]
+    assert escritos["doc_sub"][fd["aprobaciones"]][0][fd["aprobacion_cliente_id"]] == NUEVO
+    assert escritos["doc_sub"][fd["dueno_empresa_id"]] == SUB
+    yo.borrar.assert_called_once_with([CONTRATISTA])
+    nombres = [c[0] for c in yo.method_calls]
+    assert nombres[0] == "upsert" and nombres[-1] == "borrar", "El CT viejo se borró antes de repuntar"
+
+
+def cambiar_id_ocupado(acc, mocker, answers, form_id=F_EMP, folio_viejo="CT-0001", **registro):
+    """
+    El _id llega de la otra cuenta y aquí ya lo usa otro registro: el upsert
+    lo reemplazaría. Solo se acepta si es la misma empresa a medio cambiar
+    (reintento tras una falla): viva, no propia, de esa misma cuenta y con el
+    mismo folio, no vacío. Si falla, una cuenta conectada puede pisar
+    cualquier registro del cliente o juntar sus datos con otra empresa.
+    """
+    fe = acc.ctr_f["empresas"]
+    ocupado = {"form_id": form_id, "answers": {fe[k]: v for k, v in answers.items()}, **registro}
+    empresa, yo = cuenta_cliente(acc, mocker, ocupado=ocupado)
+    empresa["answers"][fe["folio"]] = folio_viejo
+    return yo
+
+
+def revisar_que_no_lo_pisa(acc, yo):
+    with pytest.raises(Exception) as e:
+        acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+    assert "ya lo usa otro registro" in str(e.value)
+    assert not yo.method_calls
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_no_pisa_un_registro_de_otra_forma(accesos_no_api, mocker):
+    """El _id lo usa una relación, no una empresa."""
+    revisar_que_no_lo_pisa(accesos_no_api, cambiar_id_ocupado(accesos_no_api, mocker, {}, form_id=F_REL))
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_no_pisa_otra_empresa(accesos_no_api, mocker):
+    """El folio es de otra empresa."""
+    yo = cambiar_id_ocupado(accesos_no_api, mocker, {"folio": "CT-0009", "cuenta_id": "10"})
+    revisar_que_no_lo_pisa(accesos_no_api, yo)
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_no_revive_una_empresa_borrada(accesos_no_api, mocker):
+    """Mismo folio y cuenta, pero está borrada."""
+    yo = cambiar_id_ocupado(accesos_no_api, mocker, {"folio": "CT-0001", "cuenta_id": "10"}, deleted_at=1)
+    revisar_que_no_lo_pisa(accesos_no_api, yo)
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_no_pisa_una_empresa_de_otra_cuenta(accesos_no_api, mocker):
+    """Mismo folio, pero ligada a la cuenta 99."""
+    yo = cambiar_id_ocupado(accesos_no_api, mocker, {"folio": "CT-0001", "cuenta_id": "99"})
+    revisar_que_no_lo_pisa(accesos_no_api, yo)
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_no_pisa_la_empresa_propia(accesos_no_api, mocker):
+    """La empresa propia del cliente nunca es la del contratista."""
+    yo = cambiar_id_ocupado(accesos_no_api, mocker, {"folio": "CT-0001", "cuenta_id": "10", "es_propia": "si"})
+    revisar_que_no_lo_pisa(accesos_no_api, yo)
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_no_toma_dos_folios_vacios_como_la_misma_empresa(accesos_no_api, mocker):
+    """Sin folio en ninguna de las dos no se puede saber si es la misma."""
+    yo = cambiar_id_ocupado(accesos_no_api, mocker, {"cuenta_id": "10"}, folio_viejo="")
+    revisar_que_no_lo_pisa(accesos_no_api, yo)
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_se_puede_reintentar_si_se_quedo_a_medias(accesos_no_api, mocker):
+    """Es la misma empresa: no se vuelve a crear, se repunta lo que falta y se borra la vieja."""
+    yo = cambiar_id_ocupado(accesos_no_api, mocker, {"folio": "CT-0001", "cuenta_id": "10"})
+    accesos_no_api.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+    yo.upsert.assert_not_called()
+    assert yo.reemplazar.call_count == 7
+    yo.borrar.assert_called_once_with([CONTRATISTA])
+
+
+def revisar_que_no_cambia_una_empresa_ajena(acc, mocker, **viejo):
+    """
+    El cambio solo aplica al CT del contratista que se conecta: nunca a la
+    empresa propia del cliente ni a una empresa ya ligada a otra cuenta. Si
+    falla, una cuenta conectada puede renombrar empresas ajenas.
+    """
+    fe = acc.ctr_f["empresas"]
+    empresa, yo = cuenta_cliente(acc, mocker)
+    empresa["answers"].update({fe[k]: v for k, v in viejo.items()})
+    with pytest.raises(Exception) as e:
+        acc.cnx_cambiar_id_empresa(CONTRATISTA, NUEVO, "10")
+    assert "no es la de la cuenta del contratista" in str(e.value)
+    assert not yo.method_calls
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_no_toca_la_empresa_propia_del_cliente(accesos_no_api, mocker):
+    """La empresa a cambiar es la propia."""
+    revisar_que_no_cambia_una_empresa_ajena(accesos_no_api, mocker, es_propia="si")
+
+
+@pytest.mark.unit
+@pytest.mark.target("cnx_cambiar_id_empresa")
+def test_cambiar_id_no_toca_una_empresa_ligada_a_otra_cuenta(accesos_no_api, mocker):
+    """La empresa a cambiar ya es de la cuenta 99."""
+    revisar_que_no_cambia_una_empresa_ajena(accesos_no_api, mocker, cuenta_id="99")

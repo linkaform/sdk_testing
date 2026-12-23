@@ -36,7 +36,7 @@ def test_agregar_seguimiento_conserva_la_liga_a_la_falla_y_los_datos_del_robo(ac
     mocker.patch.object(acc, "get_list_incidences", return_value=[antes])
     mocker.patch.object(acc, "_reporta_sesion", return_value=GUARDIA_SESION)
     mocker.patch.object(acc.lkf_api, "get_metadata", return_value={})
-    mocker.patch.object(acc, "get_record_by_folio", return_value={"_id": antes["_id"]})
+    mocker.patch.object(acc, "get_record_by_id", return_value={"_id": antes["_id"]})
     mocker.patch.object(acc, "registrar_cambios_incidencia")
     guardar = mocker.patch.object(acc.net, "patch_forms_answers", return_value=dict(EDITADO_OK))
 
@@ -52,18 +52,17 @@ def test_agregar_seguimiento_conserva_la_liga_a_la_falla_y_los_datos_del_robo(ac
 def test_un_seguimiento_vacio_no_truena(accesos_no_api, mocker):
     """
     TB-395: si el seguimiento llega vacío (incidencias_sdk.py pone [] cuando
-    no viene la llave), update_incidence_seguimiento debe responder un error
-    claro o ignorarlo. Hoy lo envuelve en [[]] y truena con AttributeError
-    al leer el seguimiento como diccionario (lkf_back marcaría ese
-    AttributeError como SKIPPED: se reporta con pytest.fail).
+    no viene la llave), update_incidence_seguimiento responde un error claro
+    y no guarda nada. Antes lo envolvía en [[]] y tronaba con AttributeError
+    (lkf_back marcaría ese AttributeError como SKIPPED: se reporta con pytest.fail).
     Ticket 2611-1640.
     """
     acc = accesos_no_api
-    seguimiento_simulado(acc, mocker, [dict(INCIDENCIA_CON_SEGUIMIENTO)])
+    guardar = seguimiento_simulado(acc, mocker, [dict(INCIDENCIA_CON_SEGUIMIENTO)])
 
     try:
-        acc.update_incidence_seguimiento(FOLIO_INCIDENCIA, list(SEGUIMIENTO_VACIO), ESTATUS_ABIERTO)
+        res = acc.update_incidence_seguimiento(FOLIO_INCIDENCIA, list(SEGUIMIENTO_VACIO), ESTATUS_ABIERTO)
     except AttributeError as e:
         pytest.fail(f"Un seguimiento vacío truena: {e}")
-    except Exception:
-        pass
+    assert res["status_code"] == 400
+    guardar.assert_not_called()
