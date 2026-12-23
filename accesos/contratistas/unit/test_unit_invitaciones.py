@@ -11,7 +11,7 @@ import json
 import pytest
 
 from ..data.contratistas_data import CLIENTE, CONTRATISTA
-from .test_unit_cases import hoy_fijo
+from .test_unit_cases import hoy_fijo, mensaje
 
 pytestmark = pytest.mark.back("sanic")
 
@@ -79,9 +79,11 @@ def estado(acc, conexion_id):
     return acc.bd[CONEXIONES][conexion_id][acc.ctr_f["conexiones_entre_cuentas"]["estado"]]
 
 
-def falla(funcion, *args):
-    with pytest.raises(Exception):  # LKFException, armada por la instancia
+def falla(dice, funcion, *args):
+    """`dice`: palabras del aviso, para que otro error no cuente como la regla."""
+    with pytest.raises(Exception) as exc:  # LKFException, armada por la instancia
         funcion(*args)
+    assert dice in mensaje(exc)
 
 
 @pytest.mark.unit
@@ -111,7 +113,7 @@ def test_la_liga_solo_apunta_a_clave10(cuenta):
 @pytest.mark.target("invitar_empresa")
 def test_no_se_invita_dos_veces_el_mismo_correo(cuenta):
     invitar(cuenta)
-    falla(cuenta.invitar_empresa, "contratistas", INVITADO, ORIGEN)
+    falla("invitación pendiente", cuenta.invitar_empresa, "contratistas", INVITADO, ORIGEN)
     assert len(cuenta.bd[CONEXIONES]) == 1
 
 
@@ -122,7 +124,7 @@ def test_reenviar_anula_la_liga_anterior(cuenta):
 
     nuevo = cuenta.reenviar_invitacion(conexion_id, ORIGEN)["token"]
 
-    falla(cuenta.ver_invitacion, conexion_id, viejo)
+    falla("no es válida", cuenta.ver_invitacion, conexion_id, viejo)
     assert cuenta.ver_invitacion(conexion_id, nuevo)["contratista"] == "Montajes del Bajío"
     assert len(cuenta.correos) == 2
 
@@ -134,7 +136,7 @@ def test_una_invitacion_cancelada_ya_no_abre_ni_sale_en_la_lista(cuenta):
 
     cuenta.cancelar_invitacion(conexion_id)
 
-    falla(cuenta.ver_invitacion, conexion_id, token)
+    falla("no es válida", cuenta.ver_invitacion, conexion_id, token)
     assert cuenta.list_invitaciones("contratistas") == []
 
 
@@ -144,7 +146,7 @@ def test_una_invitacion_vencida_no_abre(cuenta):
     conexion_id, token = invitar(cuenta)
     cuenta.bd[CONEXIONES][conexion_id][cuenta.ctr_f["conexiones_entre_cuentas"]["token_vence"]] = "2026-01-01 00:00:00"
 
-    falla(cuenta.ver_invitacion, conexion_id, token)
+    falla("venció", cuenta.ver_invitacion, conexion_id, token)
     assert cuenta.list_invitaciones("contratistas")[0]["vencida"] is True
 
 
@@ -165,8 +167,8 @@ def test_sin_cuenta_queda_en_solicitud_pendiente_y_la_misma_liga_sigue_sirviendo
 @pytest.mark.target("solicitar_cuenta")
 def test_la_solicitud_pide_token_y_rfc_validos(cuenta):
     conexion_id, token = invitar(cuenta)
-    falla(cuenta.solicitar_cuenta, conexion_id, "otro-token", SOLICITUD)
-    falla(cuenta.solicitar_cuenta, conexion_id, token, {**SOLICITUD, "rfc": "123"})
+    falla("no es válida", cuenta.solicitar_cuenta, conexion_id, "otro-token", SOLICITUD)
+    falla("RFC", cuenta.solicitar_cuenta, conexion_id, token, {**SOLICITUD, "rfc": "123"})
     assert estado(cuenta, conexion_id) == opt("Invitada")
 
 
@@ -206,7 +208,7 @@ def test_decir_el_rfc_de_otro_contratista_no_da_su_empresa(cuenta):
     fe = cuenta.ctr_f["empresas"]
     cuenta.bd[EMPRESAS]["ajena"] = {fe["rfc"]: "MBA010203AB1", fe["razon_social"]: "Montajes"}
 
-    falla(cuenta.cnx_relacion_con_contratista, RESERVADO, EMPRESA_REMOTA, "10")
+    falla("Ya hay un contratista", cuenta.cnx_relacion_con_contratista, RESERVADO, EMPRESA_REMOTA, "10")
 
     assert set(cuenta.bd[EMPRESAS]) == {CLIENTE, "ajena"} and not cuenta.bd[RELACIONES]
 
@@ -254,8 +256,8 @@ def test_el_canje_se_repite_solo_desde_la_misma_cuenta(cuenta, canjear):
     primera = canjear(conexion_id, token)
 
     assert canjear(conexion_id, token)["relacion_id"] == primera["relacion_id"]
-    falla(canjear, conexion_id, token, "999")
-    falla(cuenta.solicitar_cuenta, conexion_id, token, SOLICITUD)
+    falla("no es válida", canjear, conexion_id, token, "999")
+    falla("no es válida", cuenta.solicitar_cuenta, conexion_id, token, SOLICITUD)
     assert len(cuenta.bd[RELACIONES]) == 1 and estado(cuenta, conexion_id) == opt("Aceptada")
 
 
@@ -311,7 +313,7 @@ def test_una_invitacion_a_contratista_no_se_completa_como_cliente(cuenta, mocker
     cuenta como contratista."""
     aceptar = mocker.patch.object(cuenta, "_cnx_aceptar")
     conexion_id, token = invitar(cuenta)
-    falla(cuenta.completar_invitacion, conexion_id, token, "10", "x", "t")
+    falla("no es para un cliente", cuenta.completar_invitacion, conexion_id, token, "10", "x", "t")
     aceptar.assert_not_called()
 
 
@@ -319,7 +321,7 @@ def test_una_invitacion_a_contratista_no_se_completa_como_cliente(cuenta, mocker
 @pytest.mark.target("invitar_empresa")
 def test_una_empresa_registrada_en_la_cuenta_no_invita(cuenta, mocker):
     mocker.patch.object(cuenta, "ctr_empresa_activa_id", return_value=CONTRATISTA)
-    falla(cuenta.invitar_empresa, "contratistas", INVITADO, ORIGEN)
+    falla("Solo un usuario", cuenta.invitar_empresa, "contratistas", INVITADO, ORIGEN)
     assert cuenta.correos == [] and not cuenta.bd[CONEXIONES]
 
 
@@ -342,7 +344,7 @@ def test_reintentar_la_aceptacion_no_da_de_alta_otro_usuario(cuenta, mocker):
     mocker.patch.object(cuenta, "_cnx_llamar_publico", side_effect=cliente)
 
     for _ in range(2):
-        falla(cuenta._cnx_aceptar, "10", "6900000000000000000000c1", "t")
+        falla("se cortó", cuenta._cnx_aceptar, "10", "6900000000000000000000c1", "t")
 
     primero, segundo = (c.args[0] for c in alta.call_args_list)
     assert primero == segundo
@@ -365,7 +367,7 @@ def test_completar_acepta_una_sola_vez_a_la_vez(cuenta, mocker):
     try:
         assert cuenta.completar_invitacion(*datos) == {"en_proceso": True}
         assert empezo.wait(5)
-        falla(cuenta.completar_invitacion, *datos)
+        falla("en proceso", cuenta.completar_invitacion, *datos)
     finally:
         seguir.set()
 

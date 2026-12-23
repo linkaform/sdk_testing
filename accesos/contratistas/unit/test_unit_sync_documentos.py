@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from ..data.contratistas_data import CLIENTE, CONTRATISTA, OTRO_CLIENTE
+from .test_unit_cases import mensaje
 
 pytestmark = pytest.mark.back("sanic")
 
@@ -75,9 +76,11 @@ def decision(c):
             for x in c.guardado[c.f["aprobaciones"]]]
 
 
-def no_entra(c, answers):
-    with pytest.raises(Exception):  # LKFException, armada por la instancia
+def no_entra(c, answers, dice):
+    """`dice`: palabras del aviso, para que otro error no cuente como la regla."""
+    with pytest.raises(Exception) as exc:  # LKFException, armada por la instancia
         recibir(c, answers)
+    assert dice in mensaje(exc)
     assert c.guardado is None, "Se guardó un documento que se debía rechazar"
 
 
@@ -125,7 +128,8 @@ def test_el_cliente_no_ve_con_quien_mas_se_compartio(cuenta):
 @pytest.mark.target("_sync_in_documento")
 def test_no_entra_un_documento_que_no_se_compartio_con_el_cliente(cuenta):
     """Solo está compartido con otro cliente."""
-    no_entra(cuenta, documento(cuenta, compartido_con=[{cuenta.f["compartido_con_id"]: OTRO_CLIENTE}]))
+    no_entra(cuenta, documento(cuenta, compartido_con=[{cuenta.f["compartido_con_id"]: OTRO_CLIENTE}]),
+             "no está compartido")
 
 
 @pytest.mark.unit
@@ -133,7 +137,7 @@ def test_no_entra_un_documento_que_no_se_compartio_con_el_cliente(cuenta):
 def test_no_entra_el_documento_de_un_empleado_sin_contrato(cuenta):
     """El empleado no está ligado a ningún contrato con este cliente."""
     cuenta.en_contrato = False
-    no_entra(cuenta, documento(cuenta, dueno_tipo=opt("Persona"), dueno_empleado_id=EMPLEADO))
+    no_entra(cuenta, documento(cuenta, dueno_tipo=opt("Persona"), dueno_empleado_id=EMPLEADO), "ningún contrato")
 
 
 @pytest.mark.unit
@@ -141,7 +145,7 @@ def test_no_entra_el_documento_de_un_empleado_sin_contrato(cuenta):
 def test_no_se_pisa_el_documento_de_otra_empresa(cuenta):
     """El id que manda ya es de otra empresa en esta cuenta."""
     cuenta.doc = documento(cuenta, dueno_empresa_id=OTRO_CLIENTE)
-    no_entra(cuenta, documento(cuenta))
+    no_entra(cuenta, documento(cuenta), "de otra empresa")
 
 
 def decidir(c, version, valor="Rechazado"):
@@ -179,6 +183,7 @@ def test_no_entra_la_decision_de_una_version_anterior(cuenta):
     versión nueva queda decidida sin que nadie la viera.
     """
     cuenta.doc = documento(cuenta, "Pendiente", versiones=2)
-    with pytest.raises(Exception):
+    with pytest.raises(Exception) as exc:
         decidir(cuenta, version=1, valor="Aprobado")
+    assert "versión anterior" in mensaje(exc)
     assert cuenta.guardado is None

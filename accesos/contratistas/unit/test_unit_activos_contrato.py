@@ -11,7 +11,7 @@ Se corren a mano (no están en test_unit_cases.py).
 import pytest
 
 from ..data.contratistas_data import CLIENTE, CONTRATISTA, REQ_VIGENCIA, REQUERIMIENTO_ID
-from .test_unit_cases import hoy_fijo
+from .test_unit_cases import hoy_fijo, mensaje
 
 pytestmark = pytest.mark.back("sanic")
 
@@ -125,9 +125,11 @@ def test_quitar_todos_los_activos_de_un_tipo(contratista):
     assert ligados(acc) == {(TALADRO_1, TALADRO, "2026-03-01")}
 
 
-def no_se_liga(acc, tipo_id, ids):
-    with pytest.raises(Exception):  # LKFException, armada por la instancia
+def no_se_liga(acc, tipo_id, ids, dice):
+    """`dice`: palabras del aviso, para que otro error no cuente como la regla."""
+    with pytest.raises(Exception) as exc:  # LKFException, armada por la instancia
         acc.ligar_activos_contrato(CONTRATO_ID, tipo_id, ids)
+    assert dice in mensaje(exc)
     assert acc.guardados is None
 
 
@@ -136,7 +138,7 @@ def no_se_liga(acc, tipo_id, ids):
 def test_no_se_liga_un_activo_de_otra_clase(contratista):
     """El contrato pide una grúa (Vehículo): un taladro no la cubre."""
     contratista.con_contrato()
-    no_se_liga(contratista, GRUA, [TALADRO_1])
+    no_se_liga(contratista, GRUA, [TALADRO_1], "pide Vehículo")
 
 
 @pytest.mark.unit
@@ -144,21 +146,21 @@ def test_no_se_liga_un_activo_de_otra_clase(contratista):
 def test_no_se_liga_un_activo_inactivo(contratista):
     contratista.con_contrato()
     contratista.mis_activos[GRUA_2]["estado"] = "Inactivo"
-    no_se_liga(contratista, GRUA, [GRUA_2])
+    no_se_liga(contratista, GRUA, [GRUA_2], "inactivo")
 
 
 @pytest.mark.unit
 @pytest.mark.target("ligar_activos_contrato")
 def test_no_se_liga_a_un_tipo_que_el_contrato_no_pide(contratista):
     contratista.con_contrato()
-    no_se_liga(contratista, "tipo-ajeno", [GRUA_1])
+    no_se_liga(contratista, "tipo-ajeno", [GRUA_1], "no pide ese tipo")
 
 
 @pytest.mark.unit
 @pytest.mark.target("ligar_activos_contrato")
 def test_no_se_liga_a_un_contrato_vencido(contratista):
     contratista.con_contrato(fin="2026-05-31")
-    no_se_liga(contratista, GRUA, [GRUA_1])
+    no_se_liga(contratista, GRUA, [GRUA_1], "vigentes")
 
 
 @pytest.mark.unit
@@ -167,7 +169,7 @@ def test_el_cliente_no_liga_activos(contratista, mocker):
     """Solo el contratista dice con qué activos cubre el contrato."""
     contratista.con_contrato()
     mocker.patch.object(contratista, "ctr_empresa_activa_id", return_value=CLIENTE)
-    no_se_liga(contratista, GRUA, [GRUA_1])
+    no_se_liga(contratista, GRUA, [GRUA_1], "Solo la empresa contratista")
 
 
 @pytest.mark.unit
@@ -178,8 +180,9 @@ def test_no_se_elimina_un_activo_ligado_a_un_contrato_vigente(contratista, mocke
     mocker.patch.object(acc, "_ctr_find", return_value=[contrato(acc, [renglon(acc, GRUA_1, GRUA)])])
     borrar = mocker.patch.object(acc, "lkf_api")
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception) as exc:
         acc.delete_activo(GRUA_1)
+    assert "ligado a contratos" in mensaje(exc)
 
     borrar.patch_record_list.assert_not_called()
 
