@@ -129,3 +129,16 @@ def test_editar_puede_vaciar_los_campos_que_el_back_si_conoce(accesos_no_api, mo
     assert f["tags"] not in answers
     assert f["asignado_a_catalog"] not in answers
     assert answers[f["placas"]] == ""
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("folio", [{"$ne": None}, "", None])
+def test_editar_rechaza_un_folio_que_no_es_texto(accesos_no_api, mocker, folio):
+    """Un dict sería un operador de Mongo: podría tocar una incidencia que el usuario no ve."""
+    acc = accesos_no_api
+    guardar = editar_simulado(acc, mocker)["guardar"]
+
+    res = acc.update_incidence({"estatus": "cerrado"}, folio)
+
+    assert res["status_code"] == 400
+    guardar.assert_not_called()

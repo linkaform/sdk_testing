@@ -36,7 +36,7 @@ def test_agregar_seguimiento_conserva_la_liga_a_la_falla_y_los_datos_del_robo(ac
     mocker.patch.object(acc, "get_list_incidences", return_value=[antes])
     mocker.patch.object(acc, "_reporta_sesion", return_value=GUARDIA_SESION)
     mocker.patch.object(acc.lkf_api, "get_metadata", return_value={})
-    mocker.patch.object(acc, "get_record_by_folio", return_value={"_id": antes["_id"]})
+    mocker.patch.object(acc, "get_record_by_id", return_value={"_id": antes["_id"]})
     mocker.patch.object(acc, "registrar_cambios_incidencia")
     guardar = mocker.patch.object(acc.net, "patch_forms_answers", return_value=dict(EDITADO_OK))
 

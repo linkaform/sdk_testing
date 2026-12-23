@@ -93,3 +93,16 @@ def test_un_seguimiento_no_repone_lo_guardado_en_campos_que_el_back_conoce(acces
     answers = guardar.call_args.args[0]["answers"]
     assert answers[f["estatus"]] == ESTATUS_ABIERTO.lower()
     assert f["tags"] not in answers
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("folio", [{"$ne": None}, "", None])
+def test_un_seguimiento_rechaza_un_folio_que_no_es_texto(accesos_no_api, mocker, folio):
+    """Un dict sería un operador de Mongo: podría tocar una incidencia que el usuario no ve."""
+    acc = accesos_no_api
+    guardar = seguimiento_simulado(acc, mocker, [dict(INCIDENCIA_CON_SEGUIMIENTO)])
+
+    res = acc.update_incidence_seguimiento(folio, dict(SEGUIMIENTO_NUEVO), ESTATUS_ABIERTO)
+
+    assert res["status_code"] == 400
+    guardar.assert_not_called()
