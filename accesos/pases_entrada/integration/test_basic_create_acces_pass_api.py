@@ -113,9 +113,9 @@ def test_create_access_pass_sin_nombre_falla(accesos_api):
 @pytest.mark.integration
 def test_create_access_pass_sin_ubicaciones_falla(accesos_api):
     """
-    TB-424: un pase sin 'ubicaciones' (Ubicacion) NO deberia poder crearse (campo
-    obligatorio). Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son
-    obligatorios; email y telefono son opcionales.
+    TB-424: un pase sin 'ubicaciones' (Ubicacion) NO deberia poder
+    crearse (campo obligatorio). Solo 'ubicaciones', 'perfil_pase' y
+    'visita_a' son obligatorios; email y telefono son opcionales.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -138,9 +138,9 @@ def test_create_access_pass_sin_ubicaciones_falla(accesos_api):
 @pytest.mark.integration
 def test_create_access_pass_sin_perfil_pase_falla(accesos_api):
     """
-    TB-424: un pase sin 'perfil_pase' (Tipo de Visita) NO deberia poder crearse (campo
-    obligatorio). Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son
-    obligatorios; email y telefono son opcionales.
+    TB-424: un pase sin 'perfil_pase' (Tipo de Visita) NO deberia poder
+    crearse (campo obligatorio). Solo 'ubicaciones', 'perfil_pase' y
+    'visita_a' son obligatorios; email y telefono son opcionales.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -163,9 +163,9 @@ def test_create_access_pass_sin_perfil_pase_falla(accesos_api):
 @pytest.mark.integration
 def test_create_access_pass_sin_visita_a_falla(accesos_api):
     """
-    TB-424: un pase sin 'visita_a' (Responsable (Visita A)) NO deberia poder crearse (campo
-    obligatorio). Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son
-    obligatorios; email y telefono son opcionales.
+    TB-424: un pase sin 'visita_a' (Responsable (Visita A)) NO deberia poder
+    crearse (campo obligatorio). Solo 'ubicaciones', 'perfil_pase' y
+    'visita_a' son obligatorios; email y telefono son opcionales.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -332,8 +332,8 @@ def test_create_access_pass_email_con_espacio_falla(accesos_api):
 @pytest.mark.integration
 def test_create_access_pass_email_coma_en_dominio_falla(accesos_api):
     """
-    Un pase con 'email' con coma en lugar de punto en el dominio ('usuario@dominio,com')
-    NO deberia poder crearse.
+    Un pase con 'email' con coma en lugar de punto en el dominio
+    ('usuario@dominio,com') NO deberia poder crearse.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -349,9 +349,9 @@ def test_create_access_pass_email_coma_en_dominio_falla(accesos_api):
 @pytest.mark.integration
 def test_create_access_pass_telefono_menos_de_10_digitos_falla(accesos_api):
     """
-    TB-425: un pase con telefono con menos de 10 digitos ('12345') NO deberia poder crearse;
-    debe tener exactamente 10 digitos numericos. El telefono vacio si se
-    acepta porque es opcional.
+    TB-425: un pase con telefono con menos de 10 digitos ('12345') NO deberia
+    poder crearse; debe tener exactamente 10 digitos numericos. El telefono
+    vacio si se acepta porque es opcional.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -374,9 +374,9 @@ def test_create_access_pass_telefono_menos_de_10_digitos_falla(accesos_api):
 @pytest.mark.integration
 def test_create_access_pass_telefono_mas_de_10_digitos_falla(accesos_api):
     """
-    TB-425: un pase con telefono con mas de 10 digitos ('123456789012') NO deberia poder crearse;
-    debe tener exactamente 10 digitos numericos. El telefono vacio si se
-    acepta porque es opcional.
+    TB-425: un pase con telefono con mas de 10 digitos ('123456789012') NO deberia
+    poder crearse; debe tener exactamente 10 digitos numericos. El telefono
+    vacio si se acepta porque es opcional.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -399,9 +399,9 @@ def test_create_access_pass_telefono_mas_de_10_digitos_falla(accesos_api):
 @pytest.mark.integration
 def test_create_access_pass_telefono_con_letras_falla(accesos_api):
     """
-    TB-425: un pase con telefono con letras ('555abc4321') NO deberia poder crearse;
-    debe tener exactamente 10 digitos numericos. El telefono vacio si se
-    acepta porque es opcional.
+    TB-425: un pase con telefono con letras ('555abc4321') NO deberia
+    poder crearse; debe tener exactamente 10 digitos numericos. El telefono
+    vacio si se acepta porque es opcional.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -424,9 +424,9 @@ def test_create_access_pass_telefono_con_letras_falla(accesos_api):
 @pytest.mark.integration
 def test_create_access_pass_telefono_con_simbolos_falla(accesos_api):
     """
-    TB-425: un pase con telefono con simbolos ('555-444-333!') NO deberia poder crearse;
-    debe tener exactamente 10 digitos numericos. El telefono vacio si se
-    acepta porque es opcional.
+    TB-425: un pase con telefono con simbolos ('555-444-333!') NO deberia
+    poder crearse; debe tener exactamente 10 digitos numericos. El telefono
+    vacio si se acepta porque es opcional.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -565,7 +565,8 @@ def test_create_access_pass_nombre_con_emojis_no_rompe(accesos_api):
 def test_create_access_pass_nombre_muy_largo_no_rompe(accesos_api):
     """
     El backend NO debe romperse (error 500) ni comportarse de forma
-    insegura al recibir un string muy largo (1000 caracteres) en el campo 'nombre'.
+    insegura al recibir un string muy largo (1000 caracteres) en el campo
+    'nombre'.
     Se acepta que el pase se cree (200/201) o se rechace por validacion
     (400/422), pero nunca debe producir un error no controlado.
     """
