@@ -111,31 +111,76 @@ def test_create_access_pass_sin_nombre_falla(accesos_api):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("campo, label_esperado", [
-    ("ubicaciones", "Ubicacion"),
-    ("perfil_pase", "Tipo de Visita"),
-    ("visita_a", "Responsable (Visita A)"),
-])
-def test_create_access_pass_campo_requerido_falla(accesos_api, campo, label_esperado):
+def test_create_access_pass_sin_ubicaciones_falla(accesos_api):
     """
-    TB-424: un pase sin '{campo}' NO deberia poder crearse (campo obligatorio).
-    Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son obligatorios; email y
-    telefono son opcionales.
+    TB-424: un pase sin 'ubicaciones' (Ubicacion) NO deberia poder crearse (campo
+    obligatorio). Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son
+    obligatorios; email y telefono son opcionales.
     """
     accesos_api.use_api = False
     pase = _build_pase()
-    pase.pop(campo, None)
+    pase.pop('ubicaciones', None)
 
     try:
         res = accesos_api.create_access_pass(pase)
         assert res['status_code'] in (400, 422), (
-            f"Se esperaba rechazo por falta de '{campo}', pero la API "
+            f"Se esperaba rechazo por falta de 'ubicaciones', pero la API "
             f"respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
         )
     except Exception as exc_info:
         error = simplejson.loads(str(exc_info)).get("exception", {})
         assert error.get("status") == 400, (
-            f"Se esperaba rechazo con status 400 por falta de '{campo}', "
+            f"Se esperaba rechazo con status 400 por falta de 'ubicaciones', "
+            f"se obtuvo: {error}"
+        )
+
+
+@pytest.mark.integration
+def test_create_access_pass_sin_perfil_pase_falla(accesos_api):
+    """
+    TB-424: un pase sin 'perfil_pase' (Tipo de Visita) NO deberia poder crearse (campo
+    obligatorio). Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son
+    obligatorios; email y telefono son opcionales.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase.pop('perfil_pase', None)
+
+    try:
+        res = accesos_api.create_access_pass(pase)
+        assert res['status_code'] in (400, 422), (
+            f"Se esperaba rechazo por falta de 'perfil_pase', pero la API "
+            f"respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+        )
+    except Exception as exc_info:
+        error = simplejson.loads(str(exc_info)).get("exception", {})
+        assert error.get("status") == 400, (
+            f"Se esperaba rechazo con status 400 por falta de 'perfil_pase', "
+            f"se obtuvo: {error}"
+        )
+
+
+@pytest.mark.integration
+def test_create_access_pass_sin_visita_a_falla(accesos_api):
+    """
+    TB-424: un pase sin 'visita_a' (Responsable (Visita A)) NO deberia poder crearse (campo
+    obligatorio). Solo 'ubicaciones', 'perfil_pase' y 'visita_a' son
+    obligatorios; email y telefono son opcionales.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase.pop('visita_a', None)
+
+    try:
+        res = accesos_api.create_access_pass(pase)
+        assert res['status_code'] in (400, 422), (
+            f"Se esperaba rechazo por falta de 'visita_a', pero la API "
+            f"respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+        )
+    except Exception as exc_info:
+        error = simplejson.loads(str(exc_info)).get("exception", {})
+        assert error.get("status") == 400, (
+            f"Se esperaba rechazo con status 400 por falta de 'visita_a', "
             f"se obtuvo: {error}"
         )
 
@@ -158,124 +203,395 @@ def test_create_access_pass_empresa_opcional_no_bloquea(accesos_api):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("campo, valor_invalido", [
-    ("ubicacion", "Planta Marte"),
-    ("perfil_pase", "Perfil Inventado"),
-])
-@pytest.mark.xfail(reason="Bug confirmado: backend no valida valores de catalogo en create_access_pass.", strict=True)
-def test_create_access_pass_valor_catalogo_invalido_falla(accesos_api, campo, valor_invalido):
+@pytest.mark.bug(1938)
+def test_create_access_pass_ubicacion_fuera_de_catalogo_falla(accesos_api):
     """
-    Un pase con '{campo}' fuera del catalogo valido NO deberia poder
-    crearse. Al dia de hoy la API lo permite y responde 201 con
-    cualquier valor, incluso inexistente en el catalogo.
+    Un pase con 'ubicaciones' fuera del catalogo valido (['Planta Marte'])
+    NO deberia poder crearse. Hoy la API lo permite y responde 201 con
+    cualquier valor, incluso inexistente en el catalogo: el test falla hasta
+    que se corrija el back.
+    Va en 'ubicaciones' porque create_access_pass solo lee ese campo; el
+    'ubicacion' singular de PASE_ENTRADA lo ignora.
     """
     accesos_api.use_api = False
     pase = _build_pase()
-    pase[campo] = valor_invalido
+    pase['ubicaciones'] = ["Planta Marte"]
     res = accesos_api.create_access_pass(pase)
 
     assert res['status_code'] in (400, 422), (
-        f"Se esperaba rechazo por '{campo}'='{valor_invalido}' fuera de "
+        f"Se esperaba rechazo por 'ubicaciones'=['Planta Marte'] fuera de "
         f"catalogo, pero la API respondio {res['status_code']} y creo "
         f"el pase igual: {res.get('json')}"
     )
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("email_invalido", [
-    "sin-arroba.com",
-    "usuario@",
-    "usuario@dominio",
-    "usuario@@dominio.com",
-    "usuario dominio.com",
-    "usuario@dominio,com",
-])
-def test_create_access_pass_email_invalido_falla(accesos_api, email_invalido):
+@pytest.mark.bug(1938)
+def test_create_access_pass_perfil_pase_fuera_de_catalogo_falla(accesos_api):
     """
-    Un pase con 'email' en formato invalido (sin @, sin dominio, con
-    espacios, doble @, etc.) NO deberia poder crearse.
+    Un pase con 'perfil_pase' fuera del catalogo valido ('Perfil Inventado')
+    NO deberia poder crearse. Hoy la API lo permite y responde 201 con
+    cualquier valor, incluso inexistente en el catalogo: el test falla hasta
+    que se corrija el back.
     """
     accesos_api.use_api = False
     pase = _build_pase()
-    pase['email'] = email_invalido
+    pase['perfil_pase'] = "Perfil Inventado"
     res = accesos_api.create_access_pass(pase)
 
     assert res['status_code'] in (400, 422), (
-        f"Se esperaba rechazo por email invalido '{email_invalido}', pero "
+        f"Se esperaba rechazo por 'perfil_pase'='Perfil Inventado' fuera de "
+        f"catalogo, pero la API respondio {res['status_code']} y creo "
+        f"el pase igual: {res.get('json')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_email_sin_arroba_falla(accesos_api):
+    """
+    Un pase con 'email' sin @ ('sin-arroba.com') NO deberia poder crearse.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['email'] = "sin-arroba.com"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] in (400, 422), (
+        f"Se esperaba rechazo por email invalido 'sin-arroba.com', pero "
         f"la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
     )
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("telefono_invalido", [
-    "12345",           # menos de 10 digitos
-    "123456789012",    # mas de 10 digitos
-    "555abc4321",      # contiene letras
-    "555-444-333!",    # contiene simbolos
-])
-def test_create_access_pass_telefono_invalido_falla(accesos_api, telefono_invalido):
+def test_create_access_pass_email_sin_dominio_falla(accesos_api):
     """
-    TB-425: un pase con telefono que no tenga exactamente 10 digitos numericos
-    NO deberia poder crearse. El telefono vacio si se acepta porque es
-    opcional.
+    Un pase con 'email' sin dominio ('usuario@') NO deberia poder crearse.
     """
     accesos_api.use_api = False
     pase = _build_pase()
-    pase['telefono'] = telefono_invalido
+    pase['email'] = "usuario@"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] in (400, 422), (
+        f"Se esperaba rechazo por email invalido 'usuario@', pero "
+        f"la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_email_dominio_sin_extension_falla(accesos_api):
+    """
+    Un pase con 'email' con dominio sin extension (.com) ('usuario@dominio')
+    NO deberia poder crearse.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['email'] = "usuario@dominio"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] in (400, 422), (
+        f"Se esperaba rechazo por email invalido 'usuario@dominio', pero "
+        f"la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_email_doble_arroba_falla(accesos_api):
+    """
+    Un pase con 'email' con doble @ ('usuario@@dominio.com')
+    NO deberia poder crearse.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['email'] = "usuario@@dominio.com"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] in (400, 422), (
+        f"Se esperaba rechazo por email invalido 'usuario@@dominio.com', pero "
+        f"la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_email_con_espacio_falla(accesos_api):
+    """
+    Un pase con 'email' con espacio en lugar de @ ('usuario dominio.com')
+    NO deberia poder crearse.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['email'] = "usuario dominio.com"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] in (400, 422), (
+        f"Se esperaba rechazo por email invalido 'usuario dominio.com', pero "
+        f"la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_email_coma_en_dominio_falla(accesos_api):
+    """
+    Un pase con 'email' con coma en lugar de punto en el dominio ('usuario@dominio,com')
+    NO deberia poder crearse.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['email'] = "usuario@dominio,com"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] in (400, 422), (
+        f"Se esperaba rechazo por email invalido 'usuario@dominio,com', pero "
+        f"la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_telefono_menos_de_10_digitos_falla(accesos_api):
+    """
+    TB-425: un pase con telefono con menos de 10 digitos ('12345') NO deberia poder crearse;
+    debe tener exactamente 10 digitos numericos. El telefono vacio si se
+    acepta porque es opcional.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['telefono'] = "12345"
 
     try:
         res = accesos_api.create_access_pass(pase)
         assert res['status_code'] in (400, 422), (
-            f"Se esperaba rechazo por telefono invalido '{telefono_invalido}', "
+            f"Se esperaba rechazo por telefono invalido '12345', "
             f"pero la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
         )
     except Exception as exc_info:
         error = simplejson.loads(str(exc_info)).get("exception", {})
         assert error.get("status") == 400, (
-            f"Se esperaba rechazo con status 400 por telefono invalido '{telefono_invalido}', "
+            f"Se esperaba rechazo con status 400 por telefono invalido '12345', "
             f"se obtuvo: {error}"
         )
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("nombre_especial", [
-    "<script>alert(1)</script>",           # XSS
-    "'; DROP TABLE users; --",             # SQL injection
-    '{"$ne": null}',                       # NoSQL injection
-    "Ñoño & Cía. <O'Brien> \"Test\"",      # acentos, ampersand, comillas
-    "😀🎉👍 Test Emoji",                   # emojis
-    "A" * 1000,                            # string muy largo
-])
-def test_create_access_pass_nombre_caracteres_especiales(accesos_api, nombre_especial):
+def test_create_access_pass_telefono_mas_de_10_digitos_falla(accesos_api):
+    """
+    TB-425: un pase con telefono con mas de 10 digitos ('123456789012') NO deberia poder crearse;
+    debe tener exactamente 10 digitos numericos. El telefono vacio si se
+    acepta porque es opcional.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['telefono'] = "123456789012"
+
+    try:
+        res = accesos_api.create_access_pass(pase)
+        assert res['status_code'] in (400, 422), (
+            f"Se esperaba rechazo por telefono invalido '123456789012', "
+            f"pero la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+        )
+    except Exception as exc_info:
+        error = simplejson.loads(str(exc_info)).get("exception", {})
+        assert error.get("status") == 400, (
+            f"Se esperaba rechazo con status 400 por telefono invalido '123456789012', "
+            f"se obtuvo: {error}"
+        )
+
+
+@pytest.mark.integration
+def test_create_access_pass_telefono_con_letras_falla(accesos_api):
+    """
+    TB-425: un pase con telefono con letras ('555abc4321') NO deberia poder crearse;
+    debe tener exactamente 10 digitos numericos. El telefono vacio si se
+    acepta porque es opcional.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['telefono'] = "555abc4321"
+
+    try:
+        res = accesos_api.create_access_pass(pase)
+        assert res['status_code'] in (400, 422), (
+            f"Se esperaba rechazo por telefono invalido '555abc4321', "
+            f"pero la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+        )
+    except Exception as exc_info:
+        error = simplejson.loads(str(exc_info)).get("exception", {})
+        assert error.get("status") == 400, (
+            f"Se esperaba rechazo con status 400 por telefono invalido '555abc4321', "
+            f"se obtuvo: {error}"
+        )
+
+
+@pytest.mark.integration
+def test_create_access_pass_telefono_con_simbolos_falla(accesos_api):
+    """
+    TB-425: un pase con telefono con simbolos ('555-444-333!') NO deberia poder crearse;
+    debe tener exactamente 10 digitos numericos. El telefono vacio si se
+    acepta porque es opcional.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['telefono'] = "555-444-333!"
+
+    try:
+        res = accesos_api.create_access_pass(pase)
+        assert res['status_code'] in (400, 422), (
+            f"Se esperaba rechazo por telefono invalido '555-444-333!', "
+            f"pero la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+        )
+    except Exception as exc_info:
+        error = simplejson.loads(str(exc_info)).get("exception", {})
+        assert error.get("status") == 400, (
+            f"Se esperaba rechazo con status 400 por telefono invalido '555-444-333!', "
+            f"se obtuvo: {error}"
+        )
+
+
+@pytest.mark.integration
+def test_create_access_pass_nombre_con_xss_no_rompe(accesos_api):
     """
     El backend NO debe romperse (error 500) ni comportarse de forma
-    insegura al recibir caracteres especiales, payloads de inyeccion
-    (XSS, SQL, NoSQL) o strings muy largos en el campo 'nombre'.
+    insegura al recibir un payload de XSS en el campo 'nombre'.
     Se acepta que el pase se cree (200/201) o se rechace por validacion
     (400/422), pero nunca debe producir un error no controlado.
     """
     accesos_api.use_api = False
     pase = _build_pase()
-    pase['nombre'] = nombre_especial
+    pase['nombre'] = "<script>alert(1)</script>"
     res = accesos_api.create_access_pass(pase)
 
     assert res['status_code'] != 500, (
-        f"El backend fallo con error de servidor al recibir nombre "
-        f"'{nombre_especial[:50]}...': {res.get('json') or res.get('data')}"
+        f"El backend fallo con error de servidor al recibir nombre con un payload de XSS: "
+        f"{res.get('json') or res.get('data')}"
     )
     assert res['status_code'] in (200, 201, 400, 422), (
-        f"Codigo de respuesta inesperado ({res['status_code']}) para "
-        f"nombre '{nombre_especial[:50]}...': {res.get('json') or res.get('data')}"
+        f"Codigo de respuesta inesperado ({res['status_code']}) para nombre con "
+        f"un payload de XSS: {res.get('json') or res.get('data')}"
     )
 
 
 @pytest.mark.integration
-@pytest.mark.xfail(reason="Bug confirmado: backend no previene pases duplicados para el mismo visitante en la misma fecha en create_access_pass.", strict=True)
+def test_create_access_pass_nombre_con_inyeccion_sql_no_rompe(accesos_api):
+    """
+    El backend NO debe romperse (error 500) ni comportarse de forma
+    insegura al recibir un payload de inyeccion SQL en el campo 'nombre'.
+    Se acepta que el pase se cree (200/201) o se rechace por validacion
+    (400/422), pero nunca debe producir un error no controlado.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['nombre'] = "'; DROP TABLE users; --"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] != 500, (
+        f"El backend fallo con error de servidor al recibir nombre con un payload de inyeccion SQL: "
+        f"{res.get('json') or res.get('data')}"
+    )
+    assert res['status_code'] in (200, 201, 400, 422), (
+        f"Codigo de respuesta inesperado ({res['status_code']}) para nombre con "
+        f"un payload de inyeccion SQL: {res.get('json') or res.get('data')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_nombre_con_inyeccion_nosql_no_rompe(accesos_api):
+    """
+    El backend NO debe romperse (error 500) ni comportarse de forma
+    insegura al recibir un payload de inyeccion NoSQL en el campo 'nombre'.
+    Se acepta que el pase se cree (200/201) o se rechace por validacion
+    (400/422), pero nunca debe producir un error no controlado.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['nombre'] = '{"$ne": null}'
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] != 500, (
+        f"El backend fallo con error de servidor al recibir nombre con un payload de inyeccion NoSQL: "
+        f"{res.get('json') or res.get('data')}"
+    )
+    assert res['status_code'] in (200, 201, 400, 422), (
+        f"Codigo de respuesta inesperado ({res['status_code']}) para nombre con "
+        f"un payload de inyeccion NoSQL: {res.get('json') or res.get('data')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_nombre_con_acentos_y_comillas_no_rompe(accesos_api):
+    """
+    El backend NO debe romperse (error 500) ni comportarse de forma
+    insegura al recibir acentos, ampersand y comillas en el campo 'nombre'.
+    Se acepta que el pase se cree (200/201) o se rechace por validacion
+    (400/422), pero nunca debe producir un error no controlado.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['nombre'] = "Ñoño & Cía. <O'Brien> \"Test\""
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] != 500, (
+        f"El backend fallo con error de servidor al recibir nombre con acentos, ampersand y comillas: "
+        f"{res.get('json') or res.get('data')}"
+    )
+    assert res['status_code'] in (200, 201, 400, 422), (
+        f"Codigo de respuesta inesperado ({res['status_code']}) para nombre con "
+        f"acentos, ampersand y comillas: {res.get('json') or res.get('data')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_nombre_con_emojis_no_rompe(accesos_api):
+    """
+    El backend NO debe romperse (error 500) ni comportarse de forma
+    insegura al recibir emojis en el campo 'nombre'.
+    Se acepta que el pase se cree (200/201) o se rechace por validacion
+    (400/422), pero nunca debe producir un error no controlado.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['nombre'] = "😀🎉👍 Test Emoji"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] != 500, (
+        f"El backend fallo con error de servidor al recibir nombre con emojis: "
+        f"{res.get('json') or res.get('data')}"
+    )
+    assert res['status_code'] in (200, 201, 400, 422), (
+        f"Codigo de respuesta inesperado ({res['status_code']}) para nombre con "
+        f"emojis: {res.get('json') or res.get('data')}"
+    )
+
+
+@pytest.mark.integration
+def test_create_access_pass_nombre_muy_largo_no_rompe(accesos_api):
+    """
+    El backend NO debe romperse (error 500) ni comportarse de forma
+    insegura al recibir un string muy largo (1000 caracteres) en el campo 'nombre'.
+    Se acepta que el pase se cree (200/201) o se rechace por validacion
+    (400/422), pero nunca debe producir un error no controlado.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['nombre'] = "A" * 1000
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] != 500, (
+        f"El backend fallo con error de servidor al recibir nombre con un string "
+        f"muy largo (1000 caracteres): {res.get('json') or res.get('data')}"
+    )
+    assert res['status_code'] in (200, 201, 400, 422), (
+        f"Codigo de respuesta inesperado ({res['status_code']}) para nombre con un "
+        f"string muy largo (1000 caracteres): {res.get('json') or res.get('data')}"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.bug(1940)
 def test_create_access_pass_duplicado_misma_persona_fecha_falla(accesos_api):
     """
     No deberia poder crearse un segundo pase activo para el mismo
-    visitante (mismo email) en la misma fecha de visita. Al dia de hoy
-    la API lo permite y crea ambos pases con 201.
+    visitante (mismo email) en la misma fecha de visita. Hoy la API lo
+    permite y crea ambos pases con 201: el test falla hasta que se
+    corrija el back.
     """
     accesos_api.use_api = False
     pase = _build_pase()
@@ -294,24 +610,41 @@ def test_create_access_pass_duplicado_misma_persona_fecha_falla(accesos_api):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("visita_a_invalido", [
-    "000000000000000000000000",   # ObjectId con formato valido pero inexistente
-    "usuario_que_no_existe",      # valor claramente invalido
-])
-@pytest.mark.xfail(reason="Bug confirmado: backend no valida que 'visita_a' referencie un usuario existente en create_access_pass.", strict=True)
-def test_create_access_pass_visita_a_usuario_inexistente_falla(accesos_api, visita_a_invalido):
+@pytest.mark.bug(1939)
+def test_create_access_pass_visita_a_objectid_inexistente_falla(accesos_api):
     """
-    Un pase con 'visita_a' (Responsable) que referencia un usuario
-    inexistente NO deberia poder crearse. Al dia de hoy la API lo
-    permite y responde 201 en vez de rechazarlo.
+    Un pase con 'visita_a' (Responsable) igual a un ObjectId con formato
+    valido pero inexistente ('000000000000000000000000') NO deberia poder
+    crearse. Hoy la API lo permite y responde 201 en vez de rechazarlo: el
+    test falla hasta que se corrija el back.
     """
     accesos_api.use_api = False
     pase = _build_pase()
-    pase['visita_a'] = visita_a_invalido
+    pase['visita_a'] = "000000000000000000000000"
     res = accesos_api.create_access_pass(pase)
 
     assert res['status_code'] in (400, 404, 422), (
-        f"Se esperaba rechazo por 'visita_a' inexistente '{visita_a_invalido}', "
+        f"Se esperaba rechazo por 'visita_a' inexistente '000000000000000000000000', "
+        f"pero la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.bug(1939)
+def test_create_access_pass_visita_a_texto_invalido_falla(accesos_api):
+    """
+    Un pase con 'visita_a' (Responsable) igual a un valor claramente invalido
+    ('usuario_que_no_existe') NO deberia poder crearse. Hoy la API lo
+    permite y responde 201 en vez de rechazarlo: el test falla hasta que
+    se corrija el back.
+    """
+    accesos_api.use_api = False
+    pase = _build_pase()
+    pase['visita_a'] = "usuario_que_no_existe"
+    res = accesos_api.create_access_pass(pase)
+
+    assert res['status_code'] in (400, 404, 422), (
+        f"Se esperaba rechazo por 'visita_a' inexistente 'usuario_que_no_existe', "
         f"pero la API respondio {res['status_code']} y creo el pase igual: {res.get('json')}"
     )
 
