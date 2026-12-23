@@ -222,3 +222,62 @@ def test_el_recalculo_y_las_diarias_usan_el_candado_entre_workers(accesos_no_api
     assert isinstance(accesos_no_api.RECALCULO, CandadoProcesos)
     assert isinstance(routes._DIARIAS, CandadoProcesos)
     assert accesos_no_api.RECALCULO.ruta != routes._DIARIAS.ruta
+
+
+# ------------------------------------------- Mi empresa: matriz y resumen
+
+
+def mi_empresa(acc, mocker, filas, estados_docs=()):
+    """La cuenta con esas filas del motor y un requerimiento "unico" por documento."""
+    fq = acc.ctr_f["requerimientos_de_cumplimiento"]
+    fd = acc.ctr_f["documentos_de_cumplimiento"]
+    formas = {1: filas, 2: [{"_id": f"r{i}", "answers": {}} for i in range(max(1, len(estados_docs)))],
+              3: [{"_id": f"d{i}", "estado": e, "answers": {fd["requerimiento_id"]: f"r{i}", fd["periodo_clave"]: "unico"}}
+                  for i, e in enumerate(estados_docs) if e]}
+    for nombre, n in (("CUMPLIMIENTO_FORM", 1), ("REQUERIMIENTOS_FORM", 2), ("DOCUMENTOS_FORM", 3)):
+        mocker.patch.object(acc, nombre, n, create=True)
+    mocker.patch.object(acc, "ctr_empresa_activa_id", return_value=CONTRATISTA)
+    mocker.patch.object(acc, "_ctr_hoy", return_value=date(2026, 12, 23))
+    mocker.patch.object(acc, "_cum_contratos_terminados", return_value=set())
+    mocker.patch.object(acc, "_ctr_find", side_effect=lambda form, match=None, **k: [
+        r for r in formas[form] if form != 1 or _cumple(r["answers"], match)])
+    mocker.patch.object(acc, "req_out", side_effect=lambda r: {"id": r["_id"], "nombre": r["_id"], "requiere_acuse": False})
+    mocker.patch.object(acc, "_cum_requerimiento", return_value={"periodicidad": "Única", "vigencia_modo": "Sin vencimiento"})
+    mocker.patch.object(acc, "_doc_estatus", side_effect=lambda a: next(
+        d["estado"] for d in formas[3] if d["answers"] is a))
+    mocker.patch.object(acc, "doc_out", return_value={})
+    return acc
+
+
+def fila_motor(acc, req="r0", tipo="Empresa", estado="Por subir", inicio="2026-01-01", contrato_id=CONTRATO_ID):
+    from lkf_addons.accesos.contratistas_contratos import opt
+
+    f = acc.ctr_f["cumplimiento_de_requerimientos"]
+    return {"_id": f"{req}{tipo}{estado}", "answers": {
+        f["sujeto_empresa_id"]: CONTRATISTA, f["sujeto_tipo"]: opt(tipo), f["requerimiento_id"]: req,
+        f["contrato_id"]: contrato_id, f["periodo_clave"]: "unico", f["estado"]: opt(estado),
+        f["periodo_inicio"]: inicio, f["periodo_fin"]: f"{inicio[:4]}-12-31"}}
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_cumplimiento_documental")
+def test_mi_empresa_no_pide_en_2026_un_contrato_que_empieza_en_2027(accesos_no_api, mocker):
+    """El mismo caso de la matriz del cliente, visto por el contratista."""
+    acc = mi_empresa(accesos_no_api, mocker, [fila_motor(accesos_no_api, inicio="2027-01-01")])
+    assert acc._cd_matriz(CONTRATISTA, 2026) == []
+    assert [len(t["filas"]) for t in acc._cd_matriz(CONTRATISTA, 2027)] == [1]
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_resumen_cumplimiento")
+def test_el_resumen_junta_todo_y_dice_que_falta_para_el_100(accesos_no_api, mocker):
+    """
+    Dos documentos de la empresa (uno aceptado y otro por revisar) y dos requerimientos
+    de empleados (uno cumplido): 2 de 4. Antes la pantalla decía 60 % y "Expediente
+    completo" a la vez porque no sabía qué faltaba.
+    """
+    acc = accesos_no_api
+    filas = [fila_motor(acc, "r0"), fila_motor(acc, "r1"),
+             fila_motor(acc, "p0", "Persona", "Cumplido"), fila_motor(acc, "p1", "Persona", "Por subir")]
+    r = mi_empresa(acc, mocker, filas, ["Aceptado", "Por revisar"]).get_resumen_cumplimiento()
+    assert (r["total_pct"], r["por_revisar"], r["empleados_pendientes"], r["total_pendientes"]) == (50, 1, 1, 0)
