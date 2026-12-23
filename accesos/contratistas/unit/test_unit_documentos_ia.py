@@ -692,6 +692,7 @@ def se_revisa_lo_que_subio(acc, mocker, dueno="ctr1", compartido=("cli1",), umbr
     f = acc.ctr_f["documentos_de_cumplimiento"]
     mocker.patch.object(acc, "DOCUMENTOS_FORM", 1, create=True)
     mocker.patch.object(acc, "_ctr_get", return_value={"_id": "d1", "answers": {
+        f["dueno_empresa_id"]: dueno, f["compartido_con"]: [{f["compartido_con_id"]: c} for c in compartido],
         f["aprobaciones"]: [{f["aprobacion_cliente_id"]: "cli1", f["aprobacion_revisor"]: revisor}]}})
     termino, visto = threading.Event(), []
 
@@ -700,8 +701,7 @@ def se_revisa_lo_que_subio(acc, mocker, dueno="ctr1", compartido=("cli1",), umbr
         termino.set()
 
     mocker.patch.object(acc, "aprobar_documento_ia_y_avisar", side_effect=revisar)
-    acc._ia_si_es_mi_contratista({"id": "d1", "dueno": {"tipo": "Empresa", "empresa": {"id": dueno, "nombre": ""}},
-                                  "compartido_con": [{"id": c, "nombre": ""} for c in compartido]})
+    acc._ia_si_es_mi_contratista("d1")
     termino.wait(2 if dueno != "cli1" and "cli1" in compartido and umbral and not revisor else 0.2)
     set_current_user({}, None)
     if not visto:
@@ -760,14 +760,14 @@ def lanza_la_ia(acc, mocker, metodo, *args, falla=False):
 @pytest.mark.target("upload_documento")
 def test_subir_un_documento_lo_pasa_a_la_ia(accesos_no_api, mocker):
     """Sin esta llamada los documentos subidos en la cuenta nunca se revisan solos."""
-    assert lanza_la_ia(accesos_no_api, mocker, "upload_documento", {})[1] == [{"id": "d1"}]
+    assert lanza_la_ia(accesos_no_api, mocker, "upload_documento", {})[1] == ["d1"]
 
 
 @pytest.mark.unit
 @pytest.mark.target("update_compartido_documento")
 def test_compartir_un_documento_lo_pasa_a_la_ia(accesos_no_api, mocker):
     """Se subió sin compartir y después se compartió con la cuenta."""
-    assert lanza_la_ia(accesos_no_api, mocker, "update_compartido_documento", "d1", [])[1] == [{"id": "d1"}]
+    assert lanza_la_ia(accesos_no_api, mocker, "update_compartido_documento", "d1", [])[1] == ["d1"]
 
 
 @pytest.mark.unit
