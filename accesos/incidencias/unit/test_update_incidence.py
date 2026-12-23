@@ -11,6 +11,7 @@ import pytest
 
 from .helpers import editar_simulado, incidencia_con_falla
 from ..data.incidencias_data import (
+    CAMPOS_SOLO_LINKAFORM,
     FOLIO_INCIDENCIA,
     EDICION_CATALOGO,
     EDICION_SIN_LIGA,
@@ -99,3 +100,45 @@ def test_editar_conserva_el_color_de_piel_con_el_valor_de_la_forma(accesos_no_ap
 
     answers = guardar.call_args.args[0]["answers"]
     assert answers[acc.incidence_fields["color_piel"]] == "muy_clara"
+
+
+@pytest.mark.unit
+def test_editar_conserva_los_campos_que_solo_se_capturan_en_linkaform(accesos_no_api, mocker):
+    """El patch reemplaza el registro completo: lo que el back no conoce se vuelve a mandar como estaba."""
+    acc = accesos_no_api
+    guardar = editar_simulado(acc, mocker, guardadas=CAMPOS_SOLO_LINKAFORM)["guardar"]
+
+    acc.update_incidence({"estatus": "cerrado"}, FOLIO_INCIDENCIA)
+
+    answers = guardar.call_args.args[0]["answers"]
+    assert {k: answers.get(k) for k in CAMPOS_SOLO_LINKAFORM} == CAMPOS_SOLO_LINKAFORM
+    assert answers[acc.incidence_fields["estatus"]] == "cerrado"
+
+
+@pytest.mark.unit
+def test_editar_puede_vaciar_los_campos_que_el_back_si_conoce(accesos_no_api, mocker):
+    """Quitar todos los tags y al asignado los borra: no se reponen con lo guardado."""
+    acc = accesos_no_api
+    f = acc.incidence_fields
+    guardadas = {f["tags"]: [{f["tag"]: "Rutina"}], f["asignado_a_catalog"]: {"x": "y"}, f["placas"]: "VIEJA"}
+    guardar = editar_simulado(acc, mocker, guardadas=guardadas)["guardar"]
+
+    acc.update_incidence({"tags": [], "asignado_a_id": None, "placas": ""}, FOLIO_INCIDENCIA)
+
+    answers = guardar.call_args.args[0]["answers"]
+    assert f["tags"] not in answers
+    assert f["asignado_a_catalog"] not in answers
+    assert answers[f["placas"]] == ""
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("folio", [{"$ne": None}, "", None])
+def test_editar_rechaza_un_folio_que_no_es_texto(accesos_no_api, mocker, folio):
+    """Un dict sería un operador de Mongo: podría tocar una incidencia que el usuario no ve."""
+    acc = accesos_no_api
+    guardar = editar_simulado(acc, mocker)["guardar"]
+
+    res = acc.update_incidence({"estatus": "cerrado"}, folio)
+
+    assert res["status_code"] == 400
+    guardar.assert_not_called()

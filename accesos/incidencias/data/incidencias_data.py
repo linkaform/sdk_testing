@@ -149,3 +149,11 @@ INCIDENCIA_AJENA_ASIGNADA = {**INCIDENCIA_ASIGNADA, "puede_editar": False}
 
 # Incidencia que ya tiene tags (2612-1908)
 INCIDENCIA_CON_TAGS = {**INCIDENCIA_CON_FALLA, "tags": ["Rutina"]}
+
+# Campos de la forma que el back no conoce: solo se capturan en LinkaForm.
+CAMPOS_SOLO_LINKAFORM = {
+    "688a584dfa0d4a318d9ff389": "FOLIO-QA-1",  # Folio
+    "688c001ad488c06f8d4b1cd8": [{"file_name": "qa.jpg", "file_url": "https://example.com/qa.jpg"}],  # Foto de la persona desaparecida
+    "688bc7751037e90c4ccd4fb1": "QA-1234",  # Placas
+    "66a83abdde752e12018fbc4c": {"65f22098d1dc5e0b9529e89a": "Moto"},  # Catálogo de vehículo
+}
