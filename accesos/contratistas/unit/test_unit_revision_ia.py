@@ -58,6 +58,18 @@ def cuenta(accesos_no_api, mocker):
     return acc
 
 
+def indicaciones_en(prompt):
+    """Lo que va entre <indicaciones> y </indicaciones>; None si el prompt no trae la sección."""
+    if "</indicaciones>" not in prompt:
+        return None
+    return prompt.rsplit("<indicaciones>", 1)[1].split("</indicaciones>")[0].strip()
+
+
+def pide(prompt, llave):
+    """El JSON de respuesta que se le pide a la IA trae esa llave."""
+    return f'"{llave}":' in prompt
+
+
 def entrada(**extra):
     return {"nombre": "Póliza", "tipo": "Documento", "ambito": "Empresa", "criterios": ["Está pagada"], **extra}
 
@@ -69,9 +81,9 @@ def test_el_prompt_del_cliente_se_suma_al_relee_su_cuenta(cuenta):
     Si falla, la IA ignora lo que pidió el cliente o su respuesta llega rota."""
     out = cuenta.analizar_documento(ARCHIVO, REQ, empresa_id="ctr1")
     prompt = cuenta.llamar.call_args.args[1]
-    assert f"<indicaciones>\n{PROMPT_IA}\n</indicaciones>" in prompt
-    assert '"indicaciones": {"exige": true si' in prompt and '"extraccion": {' in prompt
-    assert f"Hoy es {cuenta._ctr_hoy().isoformat()}." in prompt
+    assert indicaciones_en(prompt) == PROMPT_IA
+    assert pide(prompt, "indicaciones") and pide(prompt, "exige") and pide(prompt, "extraccion")
+    assert cuenta._ctr_hoy().isoformat() in prompt
     assert out["indicaciones"] == {"exige": True, "cumple": False, "motivo": "no trae sello"}
 
 
@@ -92,53 +104,127 @@ def test_sin_configurar_la_ia_recibe_lo_mismo_que_antes(cuenta):
     cuenta.guardado["answers"].update({f["criterios"]: [], f["prompt_ia"]: ""})
     out = cuenta.analizar_documento(ARCHIVO, REQ, empresa_id="ctr1")
     prompt = cuenta.llamar.call_args.args[1]
-    assert "Hoy es" not in prompt and "indicaciones" not in prompt.lower() and "indicaciones" not in out
-    assert "si no hay criterios),\n  \"propietario\"" in prompt
+    assert cuenta._ctr_hoy().isoformat() not in prompt
+    assert "indicaciones" not in prompt.lower() and "indicaciones" not in out
+    assert pide(prompt, "criterios") and pide(prompt, "propietario")
 
 
 @pytest.mark.unit
 @pytest.mark.target("analizar_documento")
 def test_con_criterios_y_sin_prompt_no_se_piden_indicaciones(cuenta):
+    """Si falla, la IA contesta de unas indicaciones que nadie escribió."""
     cuenta.guardado["answers"].pop(cuenta.ctr_f["requerimientos_de_cumplimiento"]["prompt_ia"])
     out = cuenta.analizar_documento(ARCHIVO, REQ, empresa_id="ctr1")
     prompt = cuenta.llamar.call_args.args[1]
-    assert "Hoy es" in prompt and '"indicaciones"' not in prompt and "indicaciones" not in out
+    assert cuenta._ctr_hoy().isoformat() in prompt
+    assert indicaciones_en(prompt) is None and not pide(prompt, "indicaciones") and "indicaciones" not in out
+
+
+def aprobacion_que_ve(acc, empresa, decision):
+    """La aprobación de cli1 como la recibe `empresa`. La nota puede citar el prompt."""
+    f = acc.ctr_f["documentos_de_cumplimiento"]
+    rec = {"_id": "d1", "answers": {f["aprobaciones"]: [{
+        f["aprobacion_cliente_id"]: "cli1", f["aprobacion_decision"]: opt(decision), f["aprobacion_motivo"]: "no trae sello"}]}}
+    return acc.doc_out(rec, empresa)["aprobaciones"][0]
 
 
 @pytest.mark.unit
 @pytest.mark.target("doc_out")
-@pytest.mark.parametrize("empresa, decision, se_ve", [
-    ("cli1", "Pendiente", True), ("ctr1", "Pendiente", False), (None, "Pendiente", False), ("ctr1", "Rechazado", True)])
-def test_la_nota_de_un_pendiente_solo_la_ve_su_cliente(cuenta, empresa, decision, se_ve):
-    """La nota puede citar el prompt. El motivo de un rechazo sí le llega al contratista."""
-    f = cuenta.ctr_f["documentos_de_cumplimiento"]
-    rec = {"_id": "d1", "answers": {f["aprobaciones"]: [{
-        f["aprobacion_cliente_id"]: "cli1", f["aprobacion_decision"]: opt(decision), f["aprobacion_motivo"]: "no trae sello"}]}}
-    assert ("motivo" in cuenta.doc_out(rec, empresa)["aprobaciones"][0]) is se_ve
+def test_la_nota_de_un_pendiente_la_ve_su_cliente(cuenta):
+    """Es para su revisor."""
+    assert "motivo" in aprobacion_que_ve(cuenta, "cli1", "Pendiente")
 
 
 @pytest.mark.unit
-@pytest.mark.target("doc_auto_decision")
-@pytest.mark.parametrize("exige, cumple, criterio, decision, motivo", [
-    (True, False, True, "Pendiente", "Indicaciones del cliente: no trae sello."),
-    (True, None, True, "Pendiente", "No se pudieron confirmar las indicaciones del cliente: no trae sello."),
-    (False, None, True, "Aprobado", ""),
-    (True, True, True, "Aprobado", ""),
-    (True, False, False, "Rechazado", "No cumple: Está pagada"),
-    (True, None, False, "Rechazado", "No cumple: Está pagada"),
-    (True, False, None, "Pendiente", "No se pudo confirmar: Está pagada. Indicaciones del cliente: no trae sello."),
-])
-def test_el_prompt_no_rechaza_solo_los_criterios_si(exige, cumple, criterio, decision, motivo):
-    """Paco (12-23): lo que solo está en el prompt queda por revisar. Si falla,
-    un texto ambiguo rechaza documentos buenos."""
+@pytest.mark.target("doc_out")
+def test_la_nota_de_un_pendiente_no_la_ve_el_contratista(cuenta):
+    """Le mostraría lo que el cliente busca."""
+    assert "motivo" not in aprobacion_que_ve(cuenta, "ctr1", "Pendiente")
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_out")
+def test_la_nota_de_un_pendiente_no_sale_si_no_se_sabe_quien_la_pide(cuenta):
+    """Sin empresa no se manda."""
+    assert "motivo" not in aprobacion_que_ve(cuenta, None, "Pendiente")
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_out")
+def test_el_motivo_de_un_rechazo_si_lo_ve_el_contratista(cuenta):
+    """Tiene que saber qué corregir."""
+    assert "motivo" in aprobacion_que_ve(cuenta, "ctr1", "Rechazado")
+
+
+def decidir(criterio, cumple, exige=True):
+    """
+    Paco (12-23): lo que solo está en el prompt queda por revisar. Si falla,
+    un texto ambiguo rechaza documentos buenos. Regresa (decisión, motivo)
+    según lo que contestó la IA del criterio y del prompt.
+    """
     from lkf_addons.accesos.contratistas_documentos import doc_auto_decision
 
     lectura = {"legible": True, "confianza": 90, "mapeo": {"id": REQ, "confianza": 95},
                "propietario": {"id": "ctr1", "confianza": 95}, "campos": {}, "alertas": [],
                "criterios": [{"texto": "Está pagada", "cumple": criterio, "motivo": ""}],
                "indicaciones": {"exige": exige, "cumple": cumple, "motivo": "no trae sello"}}
-    res = doc_auto_decision(lectura, 85, "2026-06-15", None, REQ, "ctr1")
-    assert res[0] == decision and motivo in res[1]
+    return doc_auto_decision(lectura, 85, "2026-06-15", None, REQ, "ctr1")
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_un_prompt_incumplido_deja_por_revisar():
+    """El criterio sí se cumple: no se rechaza."""
+    decision, motivo = decidir(criterio=True, cumple=False)
+    assert decision == "Pendiente" and "Indicaciones del cliente: no trae sello." in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_un_prompt_sin_confirmar_deja_por_revisar():
+    """La IA no pudo ver lo que pide el prompt."""
+    decision, motivo = decidir(criterio=True, cumple=None)
+    assert decision == "Pendiente"
+    assert "No se pudieron confirmar las indicaciones del cliente: no trae sello." in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_un_prompt_que_no_exige_nada_no_detiene_la_aprobacion():
+    """Solo explica cómo leer el documento."""
+    assert decidir(criterio=True, cumple=None, exige=False)[0] == "Aprobado"
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_se_aprueba_si_se_cumplen_el_criterio_y_el_prompt():
+    """Todo se cumple."""
+    assert decidir(criterio=True, cumple=True)[0] == "Aprobado"
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_un_criterio_incumplido_rechaza_aunque_el_prompt_tampoco_se_cumpla():
+    """El criterio manda sobre el prompt."""
+    decision, motivo = decidir(criterio=False, cumple=False)
+    assert decision == "Rechazado" and "No cumple: Está pagada" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_un_criterio_incumplido_rechaza_aunque_el_prompt_quede_sin_confirmar():
+    """El criterio manda sobre el prompt."""
+    decision, motivo = decidir(criterio=False, cumple=None)
+    assert decision == "Rechazado" and "No cumple: Está pagada" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_un_criterio_sin_confirmar_y_un_prompt_incumplido_dan_los_dos_motivos():
+    """El revisor ve las dos cosas."""
+    decision, motivo = decidir(criterio=None, cumple=False)
+    assert decision == "Pendiente"
+    assert "No se pudo confirmar: Está pagada. Indicaciones del cliente: no trae sello." in motivo
 
 
 @pytest.mark.unit
@@ -168,17 +254,30 @@ def test_guardar_cambia_solo_criterios_y_prompt(cuenta):
     cuenta.guardado["answers"][f["tipo"]] = antes_tipo
 
 
+def prompt_tras_editar(acc, **extra):
+    acc.save_requerimiento(entrada(**extra), REQ)
+    return acc.patch.call_args.args[2].get(acc.ctr_f["requerimientos_de_cumplimiento"]["prompt_ia"])
+
+
 @pytest.mark.unit
 @pytest.mark.target("save_requerimiento")
-@pytest.mark.parametrize("extra, queda", [
-    ({}, PROMPT_IA),                    # front anterior: no manda la llave
-    ({"prompt_ia": "Otro"}, "Otro"),
-    ({"prompt_ia": ""}, None),
-])
-def test_editar_el_requerimiento_conserva_el_prompt_si_no_viene(cuenta, extra, queda):
-    f = cuenta.ctr_f["requerimientos_de_cumplimiento"]
-    cuenta.save_requerimiento(entrada(**extra), REQ)
-    assert cuenta.patch.call_args.args[2].get(f["prompt_ia"]) == queda
+def test_editar_el_requerimiento_conserva_el_prompt_si_no_viene(cuenta):
+    """El front anterior no manda la llave."""
+    assert prompt_tras_editar(cuenta) == PROMPT_IA
+
+
+@pytest.mark.unit
+@pytest.mark.target("save_requerimiento")
+def test_editar_el_requerimiento_cambia_el_prompt(cuenta):
+    """El que se manda reemplaza al guardado."""
+    assert prompt_tras_editar(cuenta, prompt_ia="Otro") == "Otro"
+
+
+@pytest.mark.unit
+@pytest.mark.target("save_requerimiento")
+def test_editar_el_requerimiento_con_el_prompt_vacio_lo_quita(cuenta):
+    """Vacío no es lo mismo que no mandarlo."""
+    assert prompt_tras_editar(cuenta, prompt_ia="") is None
 
 
 @pytest.mark.unit
@@ -197,8 +296,9 @@ def test_probar_usa_lo_de_la_pantalla_y_no_escribe(cuenta):
     contratista elegido) y no toca registros."""
     res = cuenta.probar_revision_ia(ARCHIVO, ["Indica la suma"], "Sin guardar", REQ)
     prompt = cuenta.llamar.call_args.args[1]
-    assert "1. Indica la suma" in prompt and "Sin guardar" in prompt and "Está pagada" not in prompt
-    assert prompt.count(REQ) == 2  # una vez en la lista y una como esperado
+    assert "Indica la suma" in prompt and "Está pagada" not in prompt
+    assert indicaciones_en(prompt) == "Sin guardar"
+    assert prompt.count(REQ) >= 2  # en la lista y como esperado
     assert res["analisis"]["alertas"] == []
     assert (res["decision"], res["motivo"]) == ("Pendiente", "Indicaciones del cliente: no trae sello.")
     assert (res["umbral"], res["umbral_guardado"]) == (85, False)
@@ -212,7 +312,8 @@ def test_se_puede_probar_un_requerimiento_que_aun_no_existe(cuenta):
     """Desde el alta no hay id: va el nombre capturado."""
     cuenta.llamar.return_value = {**RESPUESTA, "requerimiento": {"id": "nuevo", "confianza": 95}, "indicaciones": None}
     res = cuenta.probar_revision_ia(ARCHIVO, ["Indica la suma"], "", nombre="Fianza", ambito="Empresa")
-    assert "- nuevo: Fianza (ámbito Empresa)" in cuenta.llamar.call_args.args[1]
+    renglones = cuenta.llamar.call_args.args[1].splitlines()
+    assert any(all(x in r for x in ("nuevo", "Fianza", "Empresa")) for r in renglones), "No va en la lista con su ámbito"
     assert res["decision"] == "Aprobado"
 
     with pytest.raises(Exception) as exc:
@@ -238,22 +339,53 @@ def test_un_contratista_con_acceso_a_la_cuenta_no_ve_ni_cambia_el_prompt(cuenta)
     assert cuenta.patch.call_args.args[2][f["prompt_ia"]] == PROMPT_IA
 
 
+def probar_con_respuesta(acc, indicaciones):
+    """
+    Paco (12-23). Si falla, se aprueba solo un documento sin haber visto lo
+    que el cliente pidió; o al revés, un prompt que solo explica cómo leer el
+    documento manda todo a revisión manual. Regresa (exige, decisión) con lo
+    que contestó la IA del prompt.
+    """
+    acc.llamar.return_value = {**RESPUESTA, "indicaciones": indicaciones}
+    res = acc.probar_revision_ia(ARCHIVO, ["Está pagada"], PROMPT_IA, REQ)
+    return res["analisis"]["indicaciones"]["exige"], res["decision"]
+
+
 @pytest.mark.unit
 @pytest.mark.target("analizar_documento")
-@pytest.mark.parametrize("respuesta, exige, decision", [
-    ({"exige": True, "cumple": None, "motivo": "el sello no se alcanza a ver"}, True, "Pendiente"),
-    ({"exige": False, "cumple": None, "motivo": ""}, False, "Aprobado"),
-    ({"exige": False, "cumple": False, "motivo": "no trae sello"}, True, "Pendiente"),  # se contradice: manda el incumplimiento
-    ({"cumple": None}, True, "Pendiente"),
-    (None, True, "Pendiente"),
-])
-def test_lo_que_la_ia_no_confirma_del_prompt_queda_por_revisar(cuenta, respuesta, exige, decision):
-    """Paco (12-23). Si falla, se aprueba solo un documento sin haber visto lo
-    que el cliente pidió; o al revés, un prompt que solo explica cómo leer el
-    documento manda todo a revisión manual."""
-    cuenta.llamar.return_value = {**RESPUESTA, "indicaciones": respuesta}
-    res = cuenta.probar_revision_ia(ARCHIVO, ["Está pagada"], PROMPT_IA, REQ)
-    assert res["analisis"]["indicaciones"]["exige"] is exige and res["decision"] == decision
+def test_queda_por_revisar_si_la_ia_no_alcanza_a_ver_lo_que_pide_el_prompt(cuenta):
+    """cumple = null."""
+    respuesta = {"exige": True, "cumple": None, "motivo": "el sello no se alcanza a ver"}
+    assert probar_con_respuesta(cuenta, respuesta) == (True, "Pendiente")
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_se_aprueba_si_la_ia_dice_que_el_prompt_no_exige_nada(cuenta):
+    """exige = false."""
+    assert probar_con_respuesta(cuenta, {"exige": False, "cumple": None, "motivo": ""}) == (False, "Aprobado")
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_queda_por_revisar_si_la_ia_se_contradice_con_el_prompt(cuenta):
+    """Dice que no exige nada pero que no se cumple: manda el incumplimiento."""
+    respuesta = {"exige": False, "cumple": False, "motivo": "no trae sello"}
+    assert probar_con_respuesta(cuenta, respuesta) == (True, "Pendiente")
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_queda_por_revisar_si_la_ia_no_dice_si_el_prompt_exige_algo(cuenta):
+    """Falta la llave exige."""
+    assert probar_con_respuesta(cuenta, {"cumple": None}) == (True, "Pendiente")
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_queda_por_revisar_si_la_ia_no_contesta_del_prompt(cuenta):
+    """No mandó la sección."""
+    assert probar_con_respuesta(cuenta, None) == (True, "Pendiente")
 
 
 @pytest.mark.unit

@@ -92,33 +92,99 @@ def comparar(acc, mocker, *tiene, borrados=(), borrados_alla=()):
     return res, enviar, borrar
 
 
-@pytest.mark.unit
-@pytest.mark.target("_sync_in_cuadrar_documentos")
-@pytest.mark.parametrize("aqui, tiene, enviar, decisiones", [
-    ({}, None, [D1], []),
-    ({"versiones": 2}, {}, [D1], []),
-    ({"versiones": 2}, {"decision": "Aprobado", "fecha": "x"}, [D1], []),
-    ({"textos": ["hola"]}, {}, [D1], []),
-    ({}, {"textos": ["hola"]}, [], [D1]),
-    ({"textos": ["mío"]}, {"textos": ["suyo"]}, [], [D1]),
-    ({"textos": ["mío"]}, {"versiones": 2}, [], []),
-    ({}, {"decision": "Rechazado", "fecha": "2026-12-22"}, [], [D1]),
-    ({"decision": "Aprobado", "fecha": "ayer"}, {"decision": "Aprobado", "fecha": "hoy"}, [], [D1]),
-    ({"decision": "Aprobado", "fecha": "hoy", "textos": ["a"]},
-     {"decision": "Aprobado", "fecha": "hoy", "textos": ["a"]}, [], []),
-    ({"decision": "Aprobado", "fecha": "hoy"}, {}, [], []),
-], ids=["falta", "version-atrasada", "decision-de-version-vieja", "le-falta-comentario", "me-falta-comentario",
-        "faltan-de-los-dos-primero-lo-suyo", "alla-hay-mas-versiones", "me-falta-decision", "decision-cambiada", "iguales", "pendiente-no-cuenta"])
-def test_solo_se_manda_lo_que_falta(cuenta, mocker, aqui, tiene, enviar, decisiones):
+def cuadrar(acc, mocker, aqui, tiene):
     """
-    Si falla de menos, un documento que no llegó se queda perdido; si falla de
+    Compara el documento de aquí con el que dice tener el cliente (None: no lo
+    tiene). Regresa (documentos que se mandan, decisiones que se le piden). Si
+    falla de menos, un documento que no llegó se queda perdido; si falla de
     más, la corrida diaria reescribe todo en las dos cuentas cada noche.
     """
-    cuenta.docs = [documento(cuenta, **aqui)]
-    res, van, borrar = comparar(cuenta, mocker, *([] if tiene is None else [alla(cuenta, **tiene)]))
+    acc.docs = [aqui]
+    res, van, borrar = comparar(acc, mocker, *([tiene] if tiene else []))
+    assert borrar == [] and res["enviando"] == len(van)
+    return van, res["decisiones"]
 
-    assert (van, res["decisiones"], borrar) == (enviar, decisiones, [])
-    assert res["enviando"] == len(enviar)
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_se_manda_un_documento_que_el_cliente_no_tiene(cuenta, mocker):
+    """No llegó nunca."""
+    assert cuadrar(cuenta, mocker, documento(cuenta), None) == ([D1], [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_se_manda_si_el_cliente_tiene_una_version_atrasada(cuenta, mocker):
+    """Aquí hay 2 versiones, allá 1."""
+    assert cuadrar(cuenta, mocker, documento(cuenta, versiones=2), alla(cuenta)) == ([D1], [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_se_manda_si_el_cliente_decidio_sobre_una_version_vieja(cuenta, mocker):
+    """Su decisión es de la versión 1: no se le pide."""
+    tiene = alla(cuenta, decision="Aprobado", fecha="x")
+    assert cuadrar(cuenta, mocker, documento(cuenta, versiones=2), tiene) == ([D1], [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_se_manda_si_al_cliente_le_falta_un_comentario(cuenta, mocker):
+    """El comentario se hizo aquí."""
+    assert cuadrar(cuenta, mocker, documento(cuenta, textos=["hola"]), alla(cuenta)) == ([D1], [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_se_pide_si_aqui_falta_un_comentario_del_cliente(cuenta, mocker):
+    """El comentario se hizo allá."""
+    assert cuadrar(cuenta, mocker, documento(cuenta), alla(cuenta, textos=["hola"])) == ([], [D1])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_si_faltan_comentarios_de_los_dos_lados_primero_se_pide_lo_del_cliente(cuenta, mocker):
+    """No se manda y se pide a la vez."""
+    aqui, tiene = documento(cuenta, textos=["mío"]), alla(cuenta, textos=["suyo"])
+    assert cuadrar(cuenta, mocker, aqui, tiene) == ([], [D1])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_no_se_manda_si_el_cliente_tiene_mas_versiones(cuenta, mocker):
+    """Mandarlo le borraría una versión."""
+    assert cuadrar(cuenta, mocker, documento(cuenta, textos=["mío"]), alla(cuenta, versiones=2)) == ([], [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_se_pide_la_decision_que_no_llego(cuenta, mocker):
+    """El cliente ya rechazó y aquí sigue Pendiente."""
+    tiene = alla(cuenta, decision="Rechazado", fecha="2026-12-22")
+    assert cuadrar(cuenta, mocker, documento(cuenta), tiene) == ([], [D1])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_se_pide_la_decision_si_el_cliente_volvio_a_decidir(cuenta, mocker):
+    """La misma decisión con otra fecha."""
+    aqui, tiene = documento(cuenta, decision="Aprobado", fecha="ayer"), alla(cuenta, decision="Aprobado", fecha="hoy")
+    assert cuadrar(cuenta, mocker, aqui, tiene) == ([], [D1])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_no_se_manda_ni_se_pide_nada_si_los_dos_lados_son_iguales(cuenta, mocker):
+    """Misma versión, decisión, fecha y comentarios."""
+    igual = {"decision": "Aprobado", "fecha": "hoy", "textos": ["a"]}
+    assert cuadrar(cuenta, mocker, documento(cuenta, **igual), alla(cuenta, **igual)) == ([], [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_no_se_pide_la_decision_si_el_cliente_la_tiene_pendiente(cuenta, mocker):
+    """Pendiente no reemplaza una decisión que ya llegó."""
+    assert cuadrar(cuenta, mocker, documento(cuenta, decision="Aprobado", fecha="hoy"), alla(cuenta)) == ([], [])
 
 
 @pytest.mark.unit
@@ -134,14 +200,26 @@ def test_no_se_manda_lo_de_un_empleado_fuera_del_contrato(cuenta, mocker):
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_cuadrar_documentos")
-@pytest.mark.parametrize("borrado, decision, se_borra", [
-    (True, "Pendiente", True), (True, "Aprobado", False), (False, "Pendiente", False)])
-def test_solo_se_pide_borrar_lo_borrado_y_sin_revisar(cuenta, mocker, borrado, decision, se_borra):
-    """Un documento que aquí no aparece por otra razón nunca se borra en el cliente."""
-    res, _, borrar = comparar(cuenta, mocker, alla(cuenta, D2, decision=decision), borrados=[D2] if borrado else [])
+def test_se_pide_borrar_lo_que_aqui_se_borro_y_nadie_reviso(cuenta, mocker):
+    """El cliente lo tiene Pendiente y aquí ya se borró."""
+    res, _, borrar = comparar(cuenta, mocker, alla(cuenta, D2), borrados=[D2])
+    assert (borrar, res["sin_tocar"]) == ([D2], [])
 
-    assert borrar == ([D2] if se_borra else [])
-    assert res["sin_tocar"] == ([] if se_borra else [D2])
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_no_se_pide_borrar_lo_que_el_cliente_ya_reviso(cuenta, mocker):
+    """Aunque aquí se haya borrado."""
+    res, _, borrar = comparar(cuenta, mocker, alla(cuenta, D2, decision="Aprobado"), borrados=[D2])
+    assert (borrar, res["sin_tocar"]) == ([], [D2])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_no_se_pide_borrar_lo_que_aqui_no_aparece_por_otra_razon(cuenta, mocker):
+    """Un documento que no está borrado aquí nunca se borra en el cliente."""
+    res, _, borrar = comparar(cuenta, mocker, alla(cuenta, D2))
+    assert (borrar, res["sin_tocar"]) == ([], [D2])
 
 
 @pytest.mark.unit
@@ -238,20 +316,32 @@ def test_el_cliente_regresa_solo_las_decisiones_que_le_piden(cuenta, mocker):
     assert res == {"enviando": 3, "borrando": 0, "sin_contrato": 8, "sin_tocar": [], "decisiones": 1, "errores": []}
 
 
-@pytest.mark.unit
-@pytest.mark.target("sync_cuadrar_documentos")
-@pytest.mark.parametrize("error, llamadas", [({"status": 409}, 3), ({"red": True}, 2)])
-def test_una_decision_rechazada_se_reporta_y_sin_red_se_corta(cuenta, mocker, error, llamadas):
+def regresar_dos_decisiones(acc, mocker, **error):
+    """El contratista pide dos decisiones y mandarlas falla con `error`. Regresa las llamadas hechas."""
     from lkf_addons.accesos.contratistas_sync import SyncError
 
-    cuenta.docs = [documento(cuenta, D1, decision="Aprobado"), documento(cuenta, D2, decision="Aprobado")]
-    mocker.patch.object(cuenta, "ctr_empresa_propia", return_value={"_id": CLI})
+    acc.docs = [documento(acc, D1, decision="Aprobado"), documento(acc, D2, decision="Aprobado")]
+    mocker.patch.object(acc, "ctr_empresa_propia", return_value={"_id": CLI})
     fallo = SyncError("no", **error)
-    llamar = mocker.patch.object(cuenta, "sync_llamar", side_effect=[{"decisiones": [D1, D2]}, fallo, fallo])
+    llamar = mocker.patch.object(acc, "sync_llamar", side_effect=[{"decisiones": [D1, D2]}, fallo, fallo])
 
-    res = cuenta.sync_cuadrar_documentos(cuenta.con)
-    assert llamar.call_count == llamadas
+    res = acc.sync_cuadrar_documentos(acc.con)
     assert res["decisiones"] == 0 and res["errores"][0] == {"documento": D1, "error": "no"}
+    return llamar.call_count
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_cuadrar_documentos")
+def test_una_decision_rechazada_se_reporta_y_sigue_con_la_otra(cuenta, mocker):
+    """La comparación y las dos decisiones."""
+    assert regresar_dos_decisiones(cuenta, mocker, status=409) == 3
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_cuadrar_documentos")
+def test_sin_red_se_reporta_y_ya_no_se_manda_la_otra_decision(cuenta, mocker):
+    """La comparación y solo la primera decisión."""
+    assert regresar_dos_decisiones(cuenta, mocker, red=True) == 2
 
 
 @pytest.mark.unit
@@ -267,13 +357,17 @@ def test_una_conexion_caida_no_frena_a_las_demas(cuenta, mocker):
 
 @pytest.mark.unit
 @pytest.mark.target("diaria_reenvio_documentos")
-@pytest.mark.parametrize("sin", ["forma", "conexiones"])
-def test_cuenta_que_no_es_cliente_se_omite(cuenta, mocker, sin):
-    if sin == "forma":
-        cuenta.CONEXIONES_FORM = None
-    else:
-        mocker.patch.object(cuenta, "_ctr_find", return_value=[])
+def test_el_reenvio_se_omite_sin_la_forma_de_conexiones(cuenta):
+    """La cuenta no usa contratistas."""
+    cuenta.CONEXIONES_FORM = None
+    assert "omitida" in cuenta.diaria_reenvio_documentos()
 
+
+@pytest.mark.unit
+@pytest.mark.target("diaria_reenvio_documentos")
+def test_el_reenvio_se_omite_si_no_hay_conexiones(cuenta, mocker):
+    """Tiene la forma, pero no es cliente de nadie."""
+    mocker.patch.object(cuenta, "_ctr_find", return_value=[])
     assert "omitida" in cuenta.diaria_reenvio_documentos()
 
 

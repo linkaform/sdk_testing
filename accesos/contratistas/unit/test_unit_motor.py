@@ -106,17 +106,13 @@ def test_un_porcentaje_sin_requerimientos_deja_el_campo_vacio():
     assert con_pct(antes, {}) == antes
 
 
-@pytest.mark.unit
-@pytest.mark.target("upload_documento")
-@pytest.mark.parametrize("vigencia_fin, esperado", [("2028-11-30", "2028-11-30"), (None, None)])
-def test_version_nueva_guarda_su_propia_vigencia(accesos_no_api, mocker, vigencia_fin, esperado):
+def vigencia_de_la_version_nueva(acc, mocker, **extra):
     """
     Subir Nueva Versión (reemplaza_id) no hereda la vigencia de la versión
     anterior: guarda la que manda el front (leída por la IA) o ninguna. Si
     falla, una licencia renovada sale Vencido con la fecha de la v1, o la
     vigencia nueva se pierde y el documento queda sin vencimiento.
     """
-    acc = accesos_no_api
     f = acc.ctr_f["documentos_de_cumplimiento"]
     previo = {"_id": "doc", "answers": {
         f["dueno_empresa_id"]: CONTRATISTA, f["vigencia_fin"]: "2026-11-30",
@@ -132,14 +128,26 @@ def test_version_nueva_guarda_su_propia_vigencia(accesos_no_api, mocker, vigenci
     mocker.patch.object(acc, "get_documento", return_value={})
     patch = mocker.patch.object(acc, "_ctr_patch")
 
-    d = {"archivo": {"name": "licencia_v2.pdf", "file_url": "https://f001.backblazeb2.com/x.pdf"}, "reemplaza_id": "doc"}
-    if vigencia_fin:
-        d["vigencia_fin"] = vigencia_fin
-    acc.upload_documento(d)
+    acc.upload_documento({"archivo": {"name": "licencia_v2.pdf", "file_url": "https://f001.backblazeb2.com/x.pdf"},
+                          "reemplaza_id": "doc", **extra})
 
     guardado = patch.call_args[0][2]
-    assert guardado.get(f["vigencia_fin"]) == esperado, "La versión nueva no guardó su propia vigencia"
     assert all(x[f["aprobacion_decision"]] == "pendiente" for x in guardado[f["aprobaciones"]])
+    return guardado.get(f["vigencia_fin"])
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento")
+def test_una_version_nueva_guarda_su_propia_vigencia(accesos_no_api, mocker):
+    """El front manda la vigencia que leyó la IA."""
+    assert vigencia_de_la_version_nueva(accesos_no_api, mocker, vigencia_fin="2028-11-30") == "2028-11-30"
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento")
+def test_una_version_nueva_sin_vigencia_no_hereda_la_anterior(accesos_no_api, mocker):
+    """El front no manda vigencia: queda sin ella, no con la de la v1."""
+    assert vigencia_de_la_version_nueva(accesos_no_api, mocker) is None
 
 
 @pytest.mark.unit

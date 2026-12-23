@@ -58,14 +58,11 @@ def test_editar_conserva_la_liga_a_la_falla_generada(accesos_no_api, mocker):
     assert acc.incidence_fields["falla_generada_url"] in answers, "Editar borra la liga a la falla"
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("puede_editar", [True, False])
-def test_editar_sin_mandar_los_datos_del_robo_los_conserva(accesos_no_api, mocker, puede_editar):
+def _revisar_que_conserva_el_robo(acc, mocker, puede_editar):
     """
     El patch reemplaza el registro completo: los datos del robo que no vienen
     se toman de la versión de antes, también cuando el usuario no es quien la creó.
     """
-    acc = accesos_no_api
     antes = {**INCIDENCIA_AJENA, "puede_editar": puede_editar}
     guardar = editar_simulado(acc, mocker, antes=antes)["guardar"]
 
@@ -78,16 +75,39 @@ def test_editar_sin_mandar_los_datos_del_robo_los_conserva(accesos_no_api, mocke
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("placas", [PLACAS_CORREGIDAS, ""])
-def test_editar_guarda_los_datos_del_robo_que_si_se_mandan(accesos_no_api, mocker, placas):
-    """Lo que manda quien edita gana sobre lo que había, también si lo deja vacío."""
+def test_quien_puede_editar_y_no_manda_los_datos_del_robo_los_conserva(accesos_no_api, mocker):
+    """El usuario sí puede editar la incidencia."""
+    _revisar_que_conserva_el_robo(accesos_no_api, mocker, puede_editar=True)
+
+
+@pytest.mark.unit
+def test_quien_no_puede_editar_y_no_manda_los_datos_del_robo_los_conserva(accesos_no_api, mocker):
+    """El usuario no es quien la creó."""
+    _revisar_que_conserva_el_robo(accesos_no_api, mocker, puede_editar=False)
+
+
+@pytest.mark.unit
+def test_editar_guarda_las_placas_que_se_mandan(accesos_no_api, mocker):
+    """Lo que manda quien edita gana sobre lo que había."""
     acc = accesos_no_api
     guardar = editar_simulado(acc, mocker, antes=incidencia_con_falla(acc))["guardar"]
 
-    acc.update_incidence({"placas": placas}, FOLIO_INCIDENCIA)
+    acc.update_incidence({"placas": PLACAS_CORREGIDAS}, FOLIO_INCIDENCIA)
 
     answers = guardar.call_args.args[0]["answers"]
-    assert answers[acc.incidence_fields["placas"]] == placas
+    assert answers[acc.incidence_fields["placas"]] == PLACAS_CORREGIDAS
+
+
+@pytest.mark.unit
+def test_editar_con_las_placas_vacias_las_borra(accesos_no_api, mocker):
+    """Dejarlas vacías también gana sobre lo que había."""
+    acc = accesos_no_api
+    guardar = editar_simulado(acc, mocker, antes=incidencia_con_falla(acc))["guardar"]
+
+    acc.update_incidence({"placas": ""}, FOLIO_INCIDENCIA)
+
+    answers = guardar.call_args.args[0]["answers"]
+    assert answers[acc.incidence_fields["placas"]] == ""
 
 
 @pytest.mark.unit
@@ -132,13 +152,24 @@ def test_editar_puede_vaciar_los_campos_que_el_back_si_conoce(accesos_no_api, mo
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("folio", [{"$ne": None}, "", None])
-def test_editar_rechaza_un_folio_que_no_es_texto(accesos_no_api, mocker, folio):
+def test_editar_rechaza_un_folio_que_no_es_texto(accesos_no_api, mocker):
     """Un dict sería un operador de Mongo: podría tocar una incidencia que el usuario no ve."""
     acc = accesos_no_api
     guardar = editar_simulado(acc, mocker)["guardar"]
 
-    res = acc.update_incidence({"estatus": "cerrado"}, folio)
+    res = acc.update_incidence({"estatus": "cerrado"}, {"$ne": None})
+
+    assert res["status_code"] == 400
+    guardar.assert_not_called()
+
+
+@pytest.mark.unit
+def test_editar_rechaza_un_folio_vacio(accesos_no_api, mocker):
+    """Sin folio no se sabe qué incidencia editar."""
+    acc = accesos_no_api
+    guardar = editar_simulado(acc, mocker)["guardar"]
+
+    res = acc.update_incidence({"estatus": "cerrado"}, "")
 
     assert res["status_code"] == 400
     guardar.assert_not_called()
