@@ -258,8 +258,9 @@ def test_cuenta_sin_contratistas_se_omite(accesos_no_api, mocker, sin):
 def test_la_ruta_responde_sin_esperar_y_no_encima_corridas(accesos_no_api, mocker):
     """
     Una corrida pasa del límite de 60 s de Sanic: se responde 202 y sigue atrás.
-    Mientras corre no entra otra, y si una truena la siguiente sí puede entrar.
-    Si falla, un error deja la cuenta sin proceso diario hasta reiniciar Sanic.
+    Mientras corre no entra otra igual, y si una truena la siguiente sí puede
+    entrar. El recálculo manual no espera a las demás tareas diarias. Si falla,
+    un error deja la cuenta sin proceso diario hasta reiniciar Sanic.
     """
     from lkf_addons.accesos import routes
 
@@ -279,16 +280,18 @@ def test_la_ruta_responde_sin_esperar_y_no_encima_corridas(accesos_no_api, mocke
 
     async def pedir():
         primera = await routes.post_tareas_diarias(None)
-        encimada = await routes.post_recalcular_cumplimiento(None)
-        seguir.set()
-        await routes._en_fondo["tarea"]
+        encimada = await routes.post_tareas_diarias(None)
         con_error = await routes.post_recalcular_cumplimiento(None)
-        await routes._en_fondo["tarea"]
+        while routes.service.RECALCULO.locked():
+            await asyncio.sleep(0.01)
+        otra_vez = await routes.post_recalcular_cumplimiento(None)
+        seguir.set()
+        await asyncio.gather(*routes._en_fondo)
         despues = await routes.post_tareas_diarias(None)
-        await routes._en_fondo["tarea"]
-        return primera, encimada, con_error, despues
+        await asyncio.gather(*routes._en_fondo)
+        return primera, encimada, con_error, otra_vez, despues
 
     res = asyncio.run(pedir())
-    assert [r.status for r in res] == [202] * 4
-    assert [json.loads(r.body)["data"]["ya_corria"] for r in res] == [False, True, False, False]
-    assert corridas == ["diarias", "recalculo", "diarias"]
+    assert [r.status for r in res] == [202] * 5
+    assert [json.loads(r.body)["data"]["ya_corria"] for r in res] == [False, True, False, False, False]
+    assert corridas == ["diarias", "recalculo", "recalculo", "diarias"]
