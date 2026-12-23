@@ -109,7 +109,7 @@ def test_la_sync_en_fondo_reintenta_si_la_otra_cuenta_no_respondio(accesos_no_ap
     """
     from lkf_addons.accesos.contratistas_sync import SyncError
 
-    dormir = mocker.patch(f"{SYNC}.time.sleep")
+    dormir = mocker.patch(f"{SYNC}.time").sleep
     e = SyncError("no respondió", red=True) if error == "red" else SyncError("5xx", status=error)
     fn = fallas(e)
 
@@ -129,7 +129,7 @@ def test_un_rechazo_de_la_otra_cuenta_no_se_reintenta(accesos_no_api, mocker, er
     """
     from lkf_addons.accesos.contratistas_sync import SyncError
 
-    dormir = mocker.patch(f"{SYNC}.time.sleep")
+    dormir = mocker.patch(f"{SYNC}.time").sleep
     fn = fallas(SyncError("rechazó", status=error) if error != "otro" else KeyError("campo"))
 
     assert "error" in accesos_no_api._sync_seguro(fn, "d1", reintentos=True)
@@ -147,7 +147,7 @@ def test_la_sync_se_rinde_tras_tres_reintentos(accesos_no_api, mocker):
     """
     from lkf_addons.accesos.contratistas_sync import SyncError
 
-    dormir = mocker.patch(f"{SYNC}.time.sleep")
+    dormir = mocker.patch(f"{SYNC}.time").sleep
     fn = fallas(*[SyncError("caída", status=503) for _ in range(10)])
 
     out = accesos_no_api._sync_seguro(fn, "d1", reintentos=True)
@@ -166,7 +166,7 @@ def test_la_sync_en_linea_no_reintenta(accesos_no_api, mocker):
     """
     from lkf_addons.accesos.contratistas_sync import SyncError
 
-    dormir = mocker.patch(f"{SYNC}.time.sleep")
+    dormir = mocker.patch(f"{SYNC}.time").sleep
     fn = fallas(SyncError("caída", red=True))
 
     assert "error" in accesos_no_api._sync_seguro(fn, "d1")
@@ -184,7 +184,7 @@ def test_el_sync_en_fondo_usa_los_reintentos(accesos_no_api, mocker):
     """
     from lkf_addons.accesos.contratistas_sync import SyncError
 
-    mocker.patch(f"{SYNC}.time.sleep")
+    mocker.patch(f"{SYNC}.time")  # solo ahí: el sleep global lo usan los hilos de Mongo
     hechos, fin = [], threading.Event()
     primero = fallas(SyncError("caída", status=503))
 

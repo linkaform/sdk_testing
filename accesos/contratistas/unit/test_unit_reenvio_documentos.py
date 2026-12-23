@@ -69,7 +69,7 @@ def cuenta(accesos_no_api, mocker):
     mocker.patch.object(acc, "_ctr_find", side_effect=lambda form, match=None, **k:
                         compartidos(match) if form == 1 else filas[form])
     mocker.patch.object(acc, "cr", mocker.Mock(**{"find.return_value": []}))
-    mocker.patch(f"{SYNC}.time.sleep")
+    mocker.patch(f"{SYNC}.time")  # solo ahí: el sleep global lo usan los hilos de Mongo
     mocker.patch.object(acc, "_ctr_get", side_effect=lambda form, rid: next(
         (r for r in (acc.docs if form == 1 else filas[form]) if r["_id"] == rid), None))
     mocker.patch.object(acc, "sync_conexion", return_value=con)

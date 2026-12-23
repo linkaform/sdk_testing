@@ -70,9 +70,9 @@ def test_el_prompt_del_cliente_se_suma_al_relee_su_cuenta(cuenta):
     out = cuenta.analizar_documento(ARCHIVO, REQ, empresa_id="ctr1")
     prompt = cuenta.llamar.call_args.args[1]
     assert f"<indicaciones>\n{PROMPT_IA}\n</indicaciones>" in prompt
-    assert '"indicaciones": {"cumple": true|false|null' in prompt and '"extraccion": {' in prompt
+    assert '"indicaciones": {"exige": true si' in prompt and '"extraccion": {' in prompt
     assert f"Hoy es {cuenta._ctr_hoy().isoformat()}." in prompt
-    assert out["indicaciones"] == {"cumple": False, "motivo": "no trae sello"}
+    assert out["indicaciones"] == {"exige": True, "cumple": False, "motivo": "no trae sello"}
 
 
 @pytest.mark.unit
@@ -119,14 +119,16 @@ def test_la_nota_de_un_pendiente_solo_la_ve_su_cliente(cuenta, empresa, decision
 
 @pytest.mark.unit
 @pytest.mark.target("doc_auto_decision")
-@pytest.mark.parametrize("cumple, criterio, decision, motivo", [
-    (False, True, "Pendiente", "Indicaciones del cliente: no trae sello."),
-    (None, True, "Aprobado", ""),
-    (True, True, "Aprobado", ""),
-    (False, False, "Rechazado", "No cumple: Está pagada"),
-    (False, None, "Pendiente", "No se pudo confirmar: Está pagada. Indicaciones del cliente: no trae sello."),
+@pytest.mark.parametrize("exige, cumple, criterio, decision, motivo", [
+    (True, False, True, "Pendiente", "Indicaciones del cliente: no trae sello."),
+    (True, None, True, "Pendiente", "No se pudieron confirmar las indicaciones del cliente: no trae sello."),
+    (False, None, True, "Aprobado", ""),
+    (True, True, True, "Aprobado", ""),
+    (True, False, False, "Rechazado", "No cumple: Está pagada"),
+    (True, None, False, "Rechazado", "No cumple: Está pagada"),
+    (True, False, None, "Pendiente", "No se pudo confirmar: Está pagada. Indicaciones del cliente: no trae sello."),
 ])
-def test_el_prompt_no_rechaza_solo_los_criterios_si(cumple, criterio, decision, motivo):
+def test_el_prompt_no_rechaza_solo_los_criterios_si(exige, cumple, criterio, decision, motivo):
     """Paco (12-23): lo que solo está en el prompt queda por revisar. Si falla,
     un texto ambiguo rechaza documentos buenos."""
     from lkf_addons.accesos.contratistas_documentos import doc_auto_decision
@@ -134,7 +136,7 @@ def test_el_prompt_no_rechaza_solo_los_criterios_si(cumple, criterio, decision, 
     lectura = {"legible": True, "confianza": 90, "mapeo": {"id": REQ, "confianza": 95},
                "propietario": {"id": "ctr1", "confianza": 95}, "campos": {}, "alertas": [],
                "criterios": [{"texto": "Está pagada", "cumple": criterio, "motivo": ""}],
-               "indicaciones": {"cumple": cumple, "motivo": "no trae sello"}}
+               "indicaciones": {"exige": exige, "cumple": cumple, "motivo": "no trae sello"}}
     res = doc_auto_decision(lectura, 85, "2026-06-15", None, REQ, "ctr1")
     assert res[0] == decision and motivo in res[1]
 
@@ -234,3 +236,38 @@ def test_un_contratista_con_acceso_a_la_cuenta_no_ve_ni_cambia_el_prompt(cuenta)
     cuenta.save_requerimiento(entrada(prompt_ia=""), REQ)  # no lo puede borrar
     f = cuenta.ctr_f["requerimientos_de_cumplimiento"]
     assert cuenta.patch.call_args.args[2][f["prompt_ia"]] == PROMPT_IA
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+@pytest.mark.parametrize("respuesta, exige, decision", [
+    ({"exige": True, "cumple": None, "motivo": "el sello no se alcanza a ver"}, True, "Pendiente"),
+    ({"exige": False, "cumple": None, "motivo": ""}, False, "Aprobado"),
+    ({"exige": False, "cumple": False, "motivo": "no trae sello"}, True, "Pendiente"),  # se contradice: manda el incumplimiento
+    ({"cumple": None}, True, "Pendiente"),
+    (None, True, "Pendiente"),
+])
+def test_lo_que_la_ia_no_confirma_del_prompt_queda_por_revisar(cuenta, respuesta, exige, decision):
+    """Paco (12-23). Si falla, se aprueba solo un documento sin haber visto lo
+    que el cliente pidió; o al revés, un prompt que solo explica cómo leer el
+    documento manda todo a revisión manual."""
+    cuenta.llamar.return_value = {**RESPUESTA, "indicaciones": respuesta}
+    res = cuenta.probar_revision_ia(ARCHIVO, ["Está pagada"], PROMPT_IA, REQ)
+    assert res["analisis"]["indicaciones"]["exige"] is exige and res["decision"] == decision
+
+
+@pytest.mark.unit
+@pytest.mark.target("probar_revision_ia")
+def test_una_prueba_lenta_dice_que_la_ia_tardo(cuenta, mocker):
+    """Si falla, sanic corta a los 60 s y la pantalla enseña un error genérico."""
+    import asyncio
+    import time
+
+    from lkf_addons.accesos import routes
+
+    mocker.patch.object(routes, "PRUEBA_IA_SEGUNDOS", 0.05)
+    mocker.patch.object(routes, "_ocr_payload", return_value={})
+    mocker.patch.object(routes.service, "probar_revision_ia", lambda *a: time.sleep(0.3))
+    with pytest.raises(Exception) as exc:
+        asyncio.run(routes.post_probar_revision_ia(None))
+    assert "tardó demasiado" in mensaje(exc) and "504" in str(exc.value)
