@@ -374,8 +374,19 @@ def test_completar_acepta_una_sola_vez_a_la_vez(cuenta, mocker):
 
 @pytest.mark.unit
 @pytest.mark.target("solicitar_cuenta")
-def test_la_solicitud_avisa_al_correo_de_soporte_de_la_cuenta(cuenta, mocker):
-    """En producción cada cuenta se configura en su account_settings.py, no en el ambiente."""
+def test_la_solicitud_avisa_a_soporte_aunque_la_cuenta_no_tenga_correo_propio(cuenta):
+    """Sin aviso nadie crea la cuenta y el invitado se queda esperando."""
+    conexion_id, token = invitar(cuenta)
+
+    cuenta.solicitar_cuenta(conexion_id, token, SOLICITUD)
+    cuenta.solicitar_cuenta(conexion_id, token, SOLICITUD)
+
+    assert len(cuenta.correos) == 2, "Uno de la invitación y uno solo a soporte"
+
+
+@pytest.mark.unit
+@pytest.mark.target("solicitar_cuenta")
+def test_una_cuenta_puede_tener_su_propio_correo_de_soporte(cuenta, mocker):
     mocker.patch.dict(cuenta.settings.config, {"CONTRATISTAS_CORREO_SOPORTE": "soporte@ejemplo.mx"})
     conexion_id, token = invitar(cuenta)
 
