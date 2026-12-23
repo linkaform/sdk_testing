@@ -15,6 +15,8 @@ criterio que no se cumple) o deja Pendiente con el motivo para el revisor.
 Sin umbral nada cambia. Una persona puede cambiar después lo que decidió la IA.
 """
 
+import threading
+
 import pytest
 import simplejson
 
@@ -673,3 +675,60 @@ def test_el_motivo_de_un_rechazo_de_la_ia_si_viaja_al_contratista(accesos_no_api
     f = accesos_no_api.ctr_f["documentos_de_cumplimiento"]
     va = aprobacion_que_viaja(accesos_no_api, mocker, "Rechazado")
     assert va[f["aprobacion_revisor"]] == "IA (75 %)" and va[f["aprobacion_motivo"]] == "Nota"
+
+
+def se_revisa_lo_que_subio(acc, mocker, dueno="ctr1", compartido=("cli1",), umbral=80):
+    """
+    Un contratista que trabaja dentro de la cuenta del cliente sube su documento
+    ahí mismo: no pasa por la sync y antes la IA nunca lo revisaba. Con el umbral
+    prendido se revisa igual que los que llegan de otra cuenta, y con la sesión de
+    quien lo subió (sin ella LinkaForm rechaza el guardado). Regresa el id que
+    revisó la IA o None.
+    """
+    from linkaform_api.request_context import get_current_jwt_raw, set_current_user
+
+    set_current_user({"user_id": 1}, "jwt-del-que-subio")
+    acc.get_umbral_ia.return_value = {"umbral": umbral}
+    termino, visto = threading.Event(), []
+
+    def revisar(documento_id):
+        visto.append((documento_id, get_current_jwt_raw()))
+        termino.set()
+
+    mocker.patch.object(acc, "aprobar_documento_ia_y_avisar", side_effect=revisar)
+    acc._ia_si_es_mi_contratista({"id": "d1", "dueno": {"tipo": "Empresa", "empresa": {"id": dueno, "nombre": ""}},
+                                  "compartido_con": [{"id": c, "nombre": ""} for c in compartido]})
+    termino.wait(2 if dueno != "cli1" and "cli1" in compartido and umbral else 0.2)
+    set_current_user({}, None)
+    if not visto:
+        return None
+    assert visto[0][1] == "jwt-del-que-subio", "El hilo perdió la sesión de quien subió el documento"
+    return visto[0][0]
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento", "_ia_si_es_mi_contratista")
+def test_la_ia_revisa_lo_que_un_contratista_sube_en_la_cuenta_del_cliente(cliente_con_umbral, mocker):
+    """El caso principal: es de un contratista y está compartido con la cuenta."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker) == "d1"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_ia_si_es_mi_contratista")
+def test_la_ia_no_revisa_los_documentos_de_la_propia_cuenta(cliente_con_umbral, mocker):
+    """La cuenta no se aprueba a sí misma."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker, dueno="cli1") is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("_ia_si_es_mi_contratista")
+def test_la_ia_no_revisa_lo_que_no_se_compartio_con_la_cuenta(cliente_con_umbral, mocker):
+    """El contratista lo compartió con otro cliente."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker, compartido=("cli2",)) is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("_ia_si_es_mi_contratista")
+def test_la_ia_no_revisa_lo_subido_en_la_cuenta_con_el_umbral_apagado(cliente_con_umbral, mocker):
+    """Sin umbral no se gasta IA."""
+    assert se_revisa_lo_que_subio(cliente_con_umbral, mocker, umbral=None) is None
