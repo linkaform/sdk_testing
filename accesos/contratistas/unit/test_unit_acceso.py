@@ -519,7 +519,7 @@ def test_la_caseta_muestra_ultimos_accesos_documentos_y_equipos_del_contratista(
     assert lista.call_args.kwargs["empleado_id"] == EMPLEADO_ID
     assert out["contratos"][0]["fin"] == "2026-12-31"
     assert out["contratos"][0]["equipos"] == [{"id": "eq1", "nombre": "Taladro Bosch", "clase": "Herramienta",
-                                               "cantidad": 2}]
+                                               "cantidad": 2, "activos": []}]
 
     lista.side_effect = Exception("sin empresa propia")
     out = acc.buscar_qr_caseta(EMPLEADO_ID)
