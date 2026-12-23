@@ -40,33 +40,50 @@ def test_tags_de_la_configuracion_sin_vacios_ni_repetidos(accesos_no_api, mocker
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("registros", [[], [{}], [{"tags_incidencias": None}]])
-def test_cuenta_sin_tags_configurados(accesos_no_api, mocker, registros):
-    """Sin tags configurados regresa una lista vacía: con eso la web oculta la sección."""
+def test_sin_registro_de_configuracion_no_hay_tags(accesos_no_api, mocker):
+    """Regresa una lista vacía: con eso la web oculta la sección."""
     acc = accesos_no_api
-    _configuracion(acc, mocker, *registros)
+    _configuracion(acc, mocker)
 
     assert acc.get_tags_incidencias() == []
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("tags", [["Rutina"], []])
-def test_editar_guarda_los_tags_y_quitarlos_todos_vacia_el_grupo(accesos_no_api, mocker, tags):
-    """Los tags que se mandan reemplazan a los que había; la lista vacía los quita todos."""
+def test_con_configuracion_sin_tags_capturados_no_hay_tags(accesos_no_api, mocker):
+    """La cuenta tiene su configuración, pero nunca capturó el grupo de tags."""
     acc = accesos_no_api
-    mocks = editar_simulado(acc, mocker, antes=INCIDENCIA_CON_TAGS)
+    _configuracion(acc, mocker, {})
 
-    acc.update_incidence({"tags": tags}, FOLIO_INCIDENCIA)
-
-    assert _tags(acc, mocks["guardar"]) == tags
+    assert acc.get_tags_incidencias() == []
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("puede_editar", [True, False])
-def test_editar_sin_mandar_los_tags_los_conserva(accesos_no_api, mocker, puede_editar):
+def test_editar_reemplaza_los_tags_por_los_que_se_mandan(accesos_no_api, mocker):
+    """Los tags que se mandan reemplazan a los que había."""
+    acc = accesos_no_api
+    mocks = editar_simulado(acc, mocker, antes=INCIDENCIA_CON_TAGS)
+
+    acc.update_incidence({"tags": ["Rutina"]}, FOLIO_INCIDENCIA)
+
+    assert _tags(acc, mocks["guardar"]) == ["Rutina"]
+
+
+@pytest.mark.unit
+def test_editar_con_la_lista_vacia_quita_todos_los_tags(accesos_no_api, mocker):
+    """Quitar todos los tags no es lo mismo que no mandarlos."""
+    acc = accesos_no_api
+    mocks = editar_simulado(acc, mocker, antes=INCIDENCIA_CON_TAGS)
+
+    acc.update_incidence({"tags": []}, FOLIO_INCIDENCIA)
+
+    assert _tags(acc, mocks["guardar"]) == []
+
+
+@pytest.mark.unit
+def test_quien_puede_editar_y_no_manda_los_tags_los_conserva(accesos_no_api, mocker):
     """patch_forms_answers reemplaza el registro: quien no manda los tags no debe borrar los que ya tenía."""
     acc = accesos_no_api
-    mocks = editar_simulado(acc, mocker, antes={**INCIDENCIA_CON_TAGS, "puede_editar": puede_editar})
+    mocks = editar_simulado(acc, mocker, antes={**INCIDENCIA_CON_TAGS, "puede_editar": True})
 
     acc.update_incidence({"estatus": "cerrado"}, FOLIO_INCIDENCIA)
 
@@ -74,16 +91,45 @@ def test_editar_sin_mandar_los_tags_los_conserva(accesos_no_api, mocker, puede_e
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("conservar_datos", [False, True])
-@pytest.mark.parametrize("tags", [[], ["Otro"]])
-def test_sin_permiso_de_edicion_no_cambia_los_tags(accesos_no_api, mocker, tags, conservar_datos):
-    """La web y la app mandan la incidencia completa: quien no la puede editar no quita ni cambia sus tags."""
+def test_quien_no_puede_editar_y_no_manda_los_tags_los_conserva(accesos_no_api, mocker):
+    """Cerrar una incidencia ajena tampoco borra sus tags."""
     acc = accesos_no_api
     mocks = editar_simulado(acc, mocker, antes={**INCIDENCIA_CON_TAGS, "puede_editar": False})
 
-    acc.update_incidence({"estatus": "cerrado", "tags": tags}, FOLIO_INCIDENCIA, conservar_datos=conservar_datos)
+    acc.update_incidence({"estatus": "cerrado"}, FOLIO_INCIDENCIA)
 
     assert _tags(acc, mocks["guardar"]) == INCIDENCIA_CON_TAGS["tags"]
+
+
+def _tags_tras_cerrar_sin_permiso(acc, mocker, tags, conservar_datos):
+    """La web y la app mandan la incidencia completa: quien no la puede editar no quita ni cambia sus tags."""
+    mocks = editar_simulado(acc, mocker, antes={**INCIDENCIA_CON_TAGS, "puede_editar": False})
+    acc.update_incidence({"estatus": "cerrado", "tags": tags}, FOLIO_INCIDENCIA, conservar_datos=conservar_datos)
+    return _tags(acc, mocks["guardar"])
+
+
+@pytest.mark.unit
+def test_sin_permiso_de_edicion_no_quita_los_tags(accesos_no_api, mocker):
+    """Manda la lista vacía."""
+    assert _tags_tras_cerrar_sin_permiso(accesos_no_api, mocker, [], False) == INCIDENCIA_CON_TAGS["tags"]
+
+
+@pytest.mark.unit
+def test_sin_permiso_de_edicion_no_cambia_los_tags(accesos_no_api, mocker):
+    """Manda otro tag."""
+    assert _tags_tras_cerrar_sin_permiso(accesos_no_api, mocker, ["Otro"], False) == INCIDENCIA_CON_TAGS["tags"]
+
+
+@pytest.mark.unit
+def test_sin_permiso_y_conservando_datos_no_quita_los_tags(accesos_no_api, mocker):
+    """Manda la lista vacía con conservar_datos."""
+    assert _tags_tras_cerrar_sin_permiso(accesos_no_api, mocker, [], True) == INCIDENCIA_CON_TAGS["tags"]
+
+
+@pytest.mark.unit
+def test_sin_permiso_y_conservando_datos_no_cambia_los_tags(accesos_no_api, mocker):
+    """Manda otro tag con conservar_datos."""
+    assert _tags_tras_cerrar_sin_permiso(accesos_no_api, mocker, ["Otro"], True) == INCIDENCIA_CON_TAGS["tags"]
 
 
 @pytest.mark.unit

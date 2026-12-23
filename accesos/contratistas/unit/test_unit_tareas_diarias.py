@@ -9,6 +9,7 @@ corren a mano (no están en test_unit_cases.py).
 import asyncio
 import json
 import threading
+import time
 from datetime import date
 
 import pytest
@@ -128,16 +129,13 @@ def test_las_filas_de_la_relacion_van_antes_que_sus_contratos(accesos_no_api, mo
     assert orden == ["filas", "contrato", "porcentaje"]
 
 
-@pytest.mark.unit
-@pytest.mark.target("_cum_sincronizar", "_cum_sin_guardar")
-@pytest.mark.parametrize("status,guardo,sin_guardar", [(401, False, 1), (500, False, 1), (502, True, None)])
-def test_una_escritura_rechazada_se_reporta(accesos_no_api, mocker, status, guardo, sin_guardar):
+def sin_guardar_si_linkaform_responde(acc, mocker, status, guardo):
     """
     linkaform_api no lanza si LinkaForm rechaza el PATCH. Si falla, un permiso
     malo del usuario del cron deja todo sin vencer y el log dice que salió bien.
-    El 502 sí se guardó (se reintenta por dentro) y no se reporta.
+    Regresa cuántas filas se reportan sin guardar cuando el PATCH contesta
+    `status`; `guardo`: si de todos modos quedó guardado.
     """
-    acc = accesos_no_api
     f = acc.ctr_f["documentos_de_cumplimiento"]
     unico = documento(acc, None, vigencia_fin="2026-12-22")
     unico["answers"][f["requerimiento_id"]] = REQUERIMIENTO_ID
@@ -151,15 +149,29 @@ def test_una_escritura_rechazada_se_reporta(accesos_no_api, mocker, status, guar
     mocker.patch.object(acc, "_ctr_find", side_effect=lambda form, match=None, **k: [
         forma.rows[str(i)] for i in match["_id"]["$in"]])
 
-    def rechaza(answers, form, record_id):
+    def responde(answers, form, record_id):
         if guardo:
             forma.cambiar(answers, form, record_id)
         return {"status_code": status}
-    acc.lkf_api.patch_multi_record.side_effect = rechaza
+    acc.lkf_api.patch_multi_record.side_effect = responde
 
     res = forma.recalcular(rec, con_docs(docs))
     assert res["actualizadas"] == 1
-    assert res.get("sin_guardar") == sin_guardar
+    return res.get("sin_guardar")
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cum_sincronizar", "_cum_sin_guardar")
+def test_una_escritura_rechazada_se_reporta(accesos_no_api, mocker):
+    """El usuario del cron no tiene permiso (401)."""
+    assert sin_guardar_si_linkaform_responde(accesos_no_api, mocker, 401, guardo=False) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cum_sincronizar", "_cum_sin_guardar")
+def test_un_502_que_si_se_guardo_no_se_reporta(accesos_no_api, mocker):
+    """linkaform_api lo reintenta por dentro."""
+    assert sin_guardar_si_linkaform_responde(accesos_no_api, mocker, 502, guardo=True) is None
 
 
 @pytest.mark.unit
@@ -238,15 +250,24 @@ def test_una_tarea_que_falla_no_frena_a_la_siguiente(accesos_no_api, mocker):
 
 @pytest.mark.unit
 @pytest.mark.target("diaria_contratistas")
-@pytest.mark.parametrize("sin", ["forma", "empresa"])
-def test_cuenta_sin_contratistas_se_omite(accesos_no_api, mocker, sin):
+def test_la_diaria_se_omite_sin_la_forma_de_cumplimiento(accesos_no_api, mocker):
     """El mismo script sirve en cuentas que no usan contratistas: no es un error."""
     acc = accesos_no_api
     cuenta_con_contratistas(acc, mocker)
-    if sin == "forma":
-        acc.CUMPLIMIENTO_FORM = None
-    else:
-        mocker.patch.object(acc, "ctr_empresa_propia", return_value=None)
+    acc.CUMPLIMIENTO_FORM = None
+    recalcular = mocker.patch.object(acc, "recalcular_cumplimiento")
+
+    assert "omitida" in acc.diaria_contratistas()
+    recalcular.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("diaria_contratistas")
+def test_la_diaria_se_omite_sin_empresa_propia(accesos_no_api, mocker):
+    """Tiene las formas, pero nadie ha dado de alta la empresa de la cuenta."""
+    acc = accesos_no_api
+    cuenta_con_contratistas(acc, mocker)
+    mocker.patch.object(acc, "ctr_empresa_propia", return_value=None)
     recalcular = mocker.patch.object(acc, "recalcular_cumplimiento")
 
     assert "omitida" in acc.diaria_contratistas()
@@ -282,7 +303,13 @@ def test_la_ruta_responde_sin_esperar_y_no_encima_corridas(accesos_no_api, mocke
         primera = await routes.post_tareas_diarias(None)
         encimada = await routes.post_tareas_diarias(None)
         con_error = await routes.post_recalcular_cumplimiento(None)
+        limite = time.monotonic() + 2
         while routes.service.RECALCULO.locked():
+            if time.monotonic() > limite:
+                # RECALCULO es de la clase: si queda tomado, también falla lo que sigue.
+                seguir.set()
+                routes.service.RECALCULO.release()
+                pytest.fail("el candado se quedó tomado tras el error")
             await asyncio.sleep(0.01)
         otra_vez = await routes.post_recalcular_cumplimiento(None)
         seguir.set()

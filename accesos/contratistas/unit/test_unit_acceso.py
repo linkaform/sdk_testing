@@ -110,32 +110,54 @@ def preparar(acc, mocker, contratos, filas=(), docs=(), guardadas=(), empleado=N
         r for r in tablas.get(form_id, []) if _coincide(r, match)])
 
 
+def evaluar_con_documento(acc, mocker, decision=None, vigencia_fin=None):
+    """
+    La demo de acceso: un empleado con contrato vigente y un requerimiento
+    limitante (INE). Regresa (permitido, motivos); sin decisión no hay
+    documento. El motivo sale con el nombre del requerimiento para que el
+    guardia lo lea. Si estos casos fallan, la caseta deja pasar a alguien sin
+    su documentación o rechaza a quien la tiene.
+    """
+    docs = [documento(acc, opt(decision), vigencia_fin)] if decision else []
+    preparar(acc, mocker, [contrato(acc)], filas=[fila()], docs=docs)
+    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+    return ev["permitido"], ev["motivos"]
+
+
 @pytest.mark.unit
 @pytest.mark.target("empleado_puede_entrar")
-@pytest.mark.parametrize("decision, vigencia_fin, permitido, motivo", [
-    (None, None, False, "INE: Por subir"),
-    ("aprobado", "2026-12-31", True, None),
-    ("aprobado", "2026-06-14", False, "INE: Vencido (vigencia 2026-06-14)"),
-    ("rechazado", None, False, "INE: Rechazado"),
-    ("pendiente", None, False, "INE: Por revisar"),
-])
-def test_el_empleado_entra_solo_con_sus_limitantes_al_dia(accesos_no_api, mocker, decision, vigencia_fin,
-                                                         permitido, motivo):
-    """
-    La demo de acceso: sin documento no entra, con el documento aprobado y
-    vigente entra, y con el documento vencido (vigencia ayer) no entra. Un
-    documento rechazado o sin revisar tampoco deja entrar. El motivo sale con
-    el nombre del requerimiento para que el guardia lo lea. Si falla, la
-    caseta deja pasar a alguien sin su documentación o rechaza a quien la tiene.
-    """
-    acc = accesos_no_api
-    docs = [documento(acc, opt(decision.title()), vigencia_fin)] if decision else []
-    preparar(acc, mocker, [contrato(acc)], filas=[fila()], docs=docs)
+def test_no_entra_si_no_ha_subido_su_documento(accesos_no_api, mocker):
+    """Sin documento no entra."""
+    assert evaluar_con_documento(accesos_no_api, mocker) == (False, ["INE: Por subir"])
 
-    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
 
-    assert ev["permitido"] is permitido
-    assert ev["motivos"] == ([motivo] if motivo else [])
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_entra_con_su_documento_aprobado_y_vigente(accesos_no_api, mocker):
+    """Es el único caso que entra."""
+    assert evaluar_con_documento(accesos_no_api, mocker, "Aprobado", "2026-12-31") == (True, [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_con_su_documento_vencido_ayer(accesos_no_api, mocker):
+    """Aunque el cliente lo haya aprobado."""
+    assert evaluar_con_documento(accesos_no_api, mocker, "Aprobado", "2026-06-14") == (
+        False, ["INE: Vencido (vigencia 2026-06-14)"])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_con_su_documento_rechazado(accesos_no_api, mocker):
+    """Un documento rechazado no cuenta como entregado."""
+    assert evaluar_con_documento(accesos_no_api, mocker, "Rechazado") == (False, ["INE: Rechazado"])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_con_su_documento_sin_revisar(accesos_no_api, mocker):
+    """Subirlo no basta: el cliente tiene que aprobarlo."""
+    assert evaluar_con_documento(accesos_no_api, mocker, "Pendiente") == (False, ["INE: Por revisar"])
 
 
 @pytest.mark.unit
@@ -177,42 +199,87 @@ def test_solo_bloquean_los_limitantes_y_el_estado_manual_gana(accesos_no_api, mo
     assert ev["permitido"] is True, ev["motivos"]
 
 
+def evaluar_con_documentos_al_dia(acc, mocker, contratos, empleado=None, suspendido_hasta=None):
+    """
+    Un empleado sin documentos pendientes. Regresa (permitido, motivos). Si
+    estos casos fallan, la caseta ignora sanciones y contratos, o deja entrar
+    a un contratista a la caseta de cualquier cliente.
+    """
+    preparar(acc, mocker, contratos, empleado=empleado)
+    acc.suspension_empleado.return_value = suspendido_hasta
+    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
+    return ev["permitido"], ev["motivos"]
+
+
 @pytest.mark.unit
 @pytest.mark.target("empleado_puede_entrar")
-@pytest.mark.parametrize("caso, motivo", [
-    ("vetado", "Empleado vetado: Robo."),
-    ("desactivado", "Empleado desactivado."),
-    ("suspendido", "Suspendido sin acceso hasta 2026-06-20."),
-    ("sin_contrato", "Sin contrato vigente con esta empresa."),
-    ("contrato_vencido", "Sin contrato vigente con esta empresa."),
-    ("pausado", "Contrato pausado."),
-    ("pendiente", "Sin contrato vigente con esta empresa."),
-    ("otro_cliente", "Sin contrato vigente con esta empresa."),
-])
-def test_no_entra_vetado_suspendido_ni_sin_contrato_vigente(accesos_no_api, mocker, caso, motivo):
-    """
-    Aunque sus documentos estén al día, no entra un empleado vetado,
-    desactivado o con una sanción de días sin acceso vigente, ni uno que no
-    tenga un contrato vigente con el cliente (sin contrato, contrato ya
-    terminado, pausado o Pendiente: el contratista aún no lo acepta). Un
-    contrato vigente con otro cliente tampoco cuenta en esta caseta. Si falla,
-    la caseta ignora sanciones y contratos, o deja entrar a un contratista a
-    la caseta de cualquier cliente.
-    """
+def test_no_entra_un_empleado_vetado(accesos_no_api, mocker):
+    """El guardia ve el motivo del veto."""
     acc = accesos_no_api
-    contratos = {"sin_contrato": [], "contrato_vencido": [contrato(acc, fin="2026-05-31")],
-                 "pausado": [contrato(acc, estatus_manual="Pausado")],
-                 "pendiente": [contrato(acc, estatus_manual="Pendiente")],
-                 "otro_cliente": [contrato(acc, cliente=OTRO_CLIENTE)]}.get(caso, [contrato(acc)])
-    empleado = {"vetado": {"vetado": {"motivo": "Robo"}}, "desactivado": {"estatus": "Inactivo"}}.get(caso)
-    preparar(acc, mocker, contratos, empleado=empleado)
-    if caso == "suspendido":
-        acc.suspension_empleado.return_value = "2026-06-20"
+    assert evaluar_con_documentos_al_dia(acc, mocker, [contrato(acc)], empleado={"vetado": {"motivo": "Robo"}}) == (
+        False, ["Empleado vetado: Robo."])
 
-    ev = acc.empleado_puede_entrar(EMPLEADO_ID)
 
-    assert ev["permitido"] is False
-    assert ev["motivos"] == [motivo]
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_un_empleado_desactivado(accesos_no_api, mocker):
+    """El contratista lo dio de baja."""
+    acc = accesos_no_api
+    assert evaluar_con_documentos_al_dia(acc, mocker, [contrato(acc)], empleado={"estatus": "Inactivo"}) == (
+        False, ["Empleado desactivado."])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_un_empleado_suspendido(accesos_no_api, mocker):
+    """Tiene una sanción de días sin acceso vigente."""
+    acc = accesos_no_api
+    assert evaluar_con_documentos_al_dia(acc, mocker, [contrato(acc)], suspendido_hasta="2026-06-20") == (
+        False, ["Suspendido sin acceso hasta 2026-06-20."])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_un_empleado_sin_contrato(accesos_no_api, mocker):
+    """No está en ningún contrato."""
+    assert evaluar_con_documentos_al_dia(accesos_no_api, mocker, []) == (
+        False, ["Sin contrato vigente con esta empresa."])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_un_empleado_con_el_contrato_terminado(accesos_no_api, mocker):
+    """El contrato terminó el 31 de mayo."""
+    acc = accesos_no_api
+    assert evaluar_con_documentos_al_dia(acc, mocker, [contrato(acc, fin="2026-05-31")]) == (
+        False, ["Sin contrato vigente con esta empresa."])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_un_empleado_con_el_contrato_pausado(accesos_no_api, mocker):
+    """El motivo dice que está pausado, no que no hay contrato."""
+    acc = accesos_no_api
+    assert evaluar_con_documentos_al_dia(acc, mocker, [contrato(acc, estatus_manual="Pausado")]) == (
+        False, ["Contrato pausado."])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_un_empleado_con_el_contrato_sin_aceptar(accesos_no_api, mocker):
+    """Pendiente: el contratista aún no lo acepta."""
+    acc = accesos_no_api
+    assert evaluar_con_documentos_al_dia(acc, mocker, [contrato(acc, estatus_manual="Pendiente")]) == (
+        False, ["Sin contrato vigente con esta empresa."])
+
+
+@pytest.mark.unit
+@pytest.mark.target("empleado_puede_entrar")
+def test_no_entra_un_empleado_con_contrato_de_otro_cliente(accesos_no_api, mocker):
+    """Un contrato vigente con otro cliente no cuenta en esta caseta."""
+    acc = accesos_no_api
+    assert evaluar_con_documentos_al_dia(acc, mocker, [contrato(acc, cliente=OTRO_CLIENTE)]) == (
+        False, ["Sin contrato vigente con esta empresa."])
 
 
 @pytest.mark.unit
@@ -267,13 +334,7 @@ def test_la_entrada_solo_se_registra_si_puede_entrar_y_avisa_si_la_bitacora_fall
     assert "bitácora" in mensaje(exc)
 
 
-@pytest.mark.unit
-@pytest.mark.target("acceso_empleado")
-@pytest.mark.parametrize("docs_de, pendiente", [
-    (lambda acc: [], "INE: Por subir"),
-    (lambda acc: [documento(acc, opt("Aprobado"), "2026-06-14")], "INE: Vencido (vigencia 2026-06-14)"),
-])
-def test_el_guardia_autoriza_con_motivo_si_solo_faltan_documentos(accesos_no_api, mocker, docs_de, pendiente):
+def revisar_autorizacion_del_guardia(acc, mocker, docs, pendiente):
     """
     2612-1864 (Pato): el chofer trae la licencia vencida pero tiene que entrar.
     Si lo único que falta son documentos, el guardia puede autorizar la
@@ -283,8 +344,7 @@ def test_el_guardia_autoriza_con_motivo_si_solo_faltan_documentos(accesos_no_api
     """
     from .test_unit_cases import mensaje
 
-    acc = accesos_no_api
-    preparar(acc, mocker, [contrato(acc)], filas=[fila()], docs=docs_de(acc))
+    preparar(acc, mocker, [contrato(acc)], filas=[fila()], docs=docs)
     guardia(acc, mocker)
     mocker.patch.object(acc, "validate_access_pass_location", return_value=False)
     do_access = mocker.patch.object(acc, "_do_access", return_value={"status_code": 201, "json": {"id": "b"}})
@@ -307,13 +367,20 @@ def test_el_guardia_autoriza_con_motivo_si_solo_faltan_documentos(accesos_no_api
 
 @pytest.mark.unit
 @pytest.mark.target("acceso_empleado")
-@pytest.mark.parametrize("caso, bloqueante", [
-    ("vetado", "Empleado vetado: Robo."),
-    ("desactivado", "Empleado desactivado."),
-    ("suspendido", "Suspendido sin acceso hasta 2026-06-20."),
-    ("sin_contrato", "Sin contrato vigente con esta empresa."),
-])
-def test_el_guardia_no_puede_autorizar_veto_suspension_ni_sin_contrato(accesos_no_api, mocker, caso, bloqueante):
+def test_el_guardia_autoriza_con_motivo_si_falta_un_documento(accesos_no_api, mocker):
+    """2612-1864: no ha subido su INE."""
+    revisar_autorizacion_del_guardia(accesos_no_api, mocker, [], "INE: Por subir")
+
+
+@pytest.mark.unit
+@pytest.mark.target("acceso_empleado")
+def test_el_guardia_autoriza_con_motivo_si_un_documento_ya_vencio(accesos_no_api, mocker):
+    """2612-1864: el caso del chofer con la licencia vencida."""
+    vencido = documento(accesos_no_api, opt("Aprobado"), "2026-06-14")
+    revisar_autorizacion_del_guardia(accesos_no_api, mocker, [vencido], "INE: Vencido (vigencia 2026-06-14)")
+
+
+def revisar_que_no_se_puede_autorizar(acc, mocker, bloqueante, contratos, empleado=None, suspendido_hasta=None):
     """
     Decisión de Paco (12-16): la autorización del guardia solo salta
     documentos. Un empleado vetado, desactivado, suspendido o sin contrato
@@ -323,12 +390,8 @@ def test_el_guardia_no_puede_autorizar_veto_suspension_ni_sin_contrato(accesos_n
     """
     from .test_unit_cases import mensaje
 
-    acc = accesos_no_api
-    contratos = [] if caso == "sin_contrato" else [contrato(acc)]
-    empleado = {"vetado": {"vetado": {"motivo": "Robo"}}, "desactivado": {"estatus": "Inactivo"}}.get(caso)
     preparar(acc, mocker, contratos, filas=[fila()], empleado=empleado)  # además, INE sin documento
-    if caso == "suspendido":
-        acc.suspension_empleado.return_value = "2026-06-20"
+    acc.suspension_empleado.return_value = suspendido_hasta
     guardia(acc, mocker)
     do_access = mocker.patch.object(acc, "_do_access", return_value={"status_code": 201, "json": {"id": "b"}})
 
@@ -339,6 +402,40 @@ def test_el_guardia_no_puede_autorizar_veto_suspension_ni_sin_contrato(accesos_n
         acc.acceso_empleado(EMPLEADO_ID, "Planta", "Caseta", autorizar=True, motivo_autorizacion="Urge")
     assert bloqueante in mensaje(exc)
     do_access.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("acceso_empleado")
+def test_el_guardia_no_puede_autorizar_a_un_vetado(accesos_no_api, mocker):
+    """El veto gana a la autorización."""
+    acc = accesos_no_api
+    revisar_que_no_se_puede_autorizar(acc, mocker, "Empleado vetado: Robo.", [contrato(acc)],
+                                      empleado={"vetado": {"motivo": "Robo"}})
+
+
+@pytest.mark.unit
+@pytest.mark.target("acceso_empleado")
+def test_el_guardia_no_puede_autorizar_a_un_desactivado(accesos_no_api, mocker):
+    """La baja gana a la autorización."""
+    acc = accesos_no_api
+    revisar_que_no_se_puede_autorizar(acc, mocker, "Empleado desactivado.", [contrato(acc)],
+                                      empleado={"estatus": "Inactivo"})
+
+
+@pytest.mark.unit
+@pytest.mark.target("acceso_empleado")
+def test_el_guardia_no_puede_autorizar_a_un_suspendido(accesos_no_api, mocker):
+    """La sanción gana a la autorización."""
+    acc = accesos_no_api
+    revisar_que_no_se_puede_autorizar(acc, mocker, "Suspendido sin acceso hasta 2026-06-20.", [contrato(acc)],
+                                      suspendido_hasta="2026-06-20")
+
+
+@pytest.mark.unit
+@pytest.mark.target("acceso_empleado")
+def test_el_guardia_no_puede_autorizar_a_alguien_sin_contrato(accesos_no_api, mocker):
+    """Sin contrato vigente no hay nada que autorizar."""
+    revisar_que_no_se_puede_autorizar(accesos_no_api, mocker, "Sin contrato vigente con esta empresa.", [])
 
 
 @pytest.mark.unit

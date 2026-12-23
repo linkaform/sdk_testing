@@ -158,85 +158,73 @@ def test_un_documento_solo_cubre_al_cliente_con_quien_se_compartio(accesos_no_ap
     assert acc._cum_estado(futuro, CLIENTE, cache)[0] == "Por transcurrir"
 
 
+def estado_de_la_fila(acc, mocker, decision, vigencia_fin=None):
+    """Estado de la fila para CLIENTE con esa decisión suya; OTRO_CLIENTE ya aprobó el mismo documento."""
+    hoy_fijo(acc, mocker)
+    fila = fila_empresa({"clave": "unico", "inicio": "2026-01-01", "fin": "2026-12-31", "vence": "2026-01-01"})
+    doc = documento(acc, [CLIENTE, OTRO_CLIENTE], {OTRO_CLIENTE: "aprobado", CLIENTE: decision}, vigencia_fin)
+    return acc._cum_estado(fila, CLIENTE, {f"docs:{CONTRATISTA}": [doc]})[0]
+
+
 @pytest.mark.unit
 @pytest.mark.target("_cum_estado")
-@pytest.mark.parametrize("decision, vigencia_fin, esperado", [
-    ("rechazado", None, "Rechazado"),
-    ("aprobado", "2026-06-14", "Vencido"),
-    ("aprobado", "2026-12-31", "Cumplido"),
-    ("pendiente", None, "Por revisar"),
-])
-def test_estado_de_la_fila_sale_de_la_decision_de_ese_cliente(accesos_no_api, mocker, decision, vigencia_fin, esperado):
+def test_la_fila_sale_rechazada_si_ese_cliente_rechazo_aunque_otro_aprobara(accesos_no_api, mocker):
     """
     TB-404: con el documento ya entregado, el estado de la fila es la
     decisión de ESE cliente: rechazado = Rechazado, aprobado con vigencia
     pasada = Vencido, aprobado vigente = Cumplido, sin decidir = Por revisar.
     Lo que haya decidido otro cliente no cuenta. Si falla, la matriz de
-    cumplimiento muestra el estado de otro cliente.
+    cumplimiento muestra el estado de otro cliente. Los demás casos están en
+    test_unit_estatus.py.
     """
-    acc = accesos_no_api
-    hoy_fijo(acc, mocker)
-    fila = fila_empresa({"clave": "unico", "inicio": "2026-01-01", "fin": "2026-12-31", "vence": "2026-01-01"})
-    doc = documento(acc, [CLIENTE, OTRO_CLIENTE], {OTRO_CLIENTE: "aprobado", CLIENTE: decision}, vigencia_fin)
-
-    assert acc._cum_estado(fila, CLIENTE, {f"docs:{CONTRATISTA}": [doc]})[0] == esperado
+    assert estado_de_la_fila(accesos_no_api, mocker, "rechazado") == "Rechazado"
 
 
 # ------------------------------------------------------------- contratos
 
 
+def estatus_del_contrato(acc, mocker, fin, manual=None, limitantes_pendientes=False):
+    hoy_fijo(acc, mocker)
+    mocker.patch.object(acc, "_ctr_limitantes_pendientes", return_value=limitantes_pendientes)
+    f = acc.ctr_f["contratos_de_servicio"]
+    return acc.ctr_calcular_estatus({f["estatus_manual"]: manual, f["fin"]: fin}, "contrato")
+
+
 @pytest.mark.unit
 @pytest.mark.target("ctr_calcular_estatus")
-@pytest.mark.parametrize("manual, fin, limitantes_pendientes, esperado", [
-    ("pausado", "2026-01-01", True, "Pausado"),       # el manual gana a todo
-    ("cancelado", None, False, "Cancelado"),
-    (None, "2026-06-14", False, "Vencido"),           # vencido gana a documentación
-    (None, "2026-06-20", True, "En documentación"),   # documentación gana a por vencer
-    (None, "2026-07-15", False, "Por vencer"),        # 30 días o menos
-    (None, "2026-07-16", False, "Activo"),
-])
-def test_estatus_del_contrato_sigue_el_orden_de_la_spec(accesos_no_api, mocker, manual, fin, limitantes_pendientes, esperado):
+def test_un_contrato_con_limitantes_pendientes_sale_en_documentacion_antes_que_por_vencer(accesos_no_api, mocker):
     """
     TB-405 (ME-14): el back calcula el estatus del contrato en este orden:
     manual (Pausado/Cancelado) > Vencido > En documentación (algún
     requerimiento limitante sin cumplir) > Por vencer (30 días o menos) >
     Activo. Si falla, la lista de contratos filtra mal y un contrato con
-    documentos pendientes se ve Activo.
+    documentos pendientes se ve Activo. Los demás casos están en
+    test_unit_estatus.py.
     """
-    acc = accesos_no_api
-    hoy_fijo(acc, mocker)
-    mocker.patch.object(acc, "_ctr_limitantes_pendientes", return_value=limitantes_pendientes)
-    f = acc.ctr_f["contratos_de_servicio"]
-    a = {f["estatus_manual"]: manual, f["fin"]: fin}
-
-    assert acc.ctr_calcular_estatus(a, "contrato") == esperado
+    assert estatus_del_contrato(accesos_no_api, mocker, "2026-06-20", limitantes_pendientes=True) == "En documentación"
 
 
 # ------------------------------------------------------------ documentos
 
 
+def estatus_del_documento(acc, mocker, decisiones, vigencia_fin=None):
+    hoy_fijo(acc, mocker)
+    f = acc.ctr_f["documentos_de_cumplimiento"]
+    return acc._doc_estatus({
+        f["aprobaciones"]: [{f["aprobacion_decision"]: d} for d in decisiones], f["vigencia_fin"]: vigencia_fin})
+
+
 @pytest.mark.unit
 @pytest.mark.target("_doc_estatus")
-@pytest.mark.parametrize("decisiones, vigencia_fin, esperado", [
-    (["aprobado", "rechazado", "aprobado"], None, "Rechazado"),  # basta un rechazo
-    (["aprobado", "aprobado"], "2026-12-31", "Aceptado"),         # todos aprobaron
-    (["aprobado", "aprobado"], "2026-06-14", "Vencido"),          # vencido gana a aceptado
-    (["aprobado", "pendiente"], None, "Por revisar"),             # "1 de 2 aprobaron"
-    ([], None, "Por revisar"),
-])
-def test_estatus_del_documento_exige_que_aprueben_todos_los_clientes(accesos_no_api, mocker, decisiones, vigencia_fin, esperado):
+def test_un_documento_que_solo_aprobo_un_cliente_sigue_por_revisar(accesos_no_api, mocker):
     """
     TB-406 (ME-06-B / MX-02): el estatus global de un documento compartido
     con varios clientes es Rechazado si cualquiera rechazó, Aceptado solo si
     todos aprobaron (Vencido si su vigencia ya pasó) y si no, Por revisar.
-    Si falla, un documento que solo aprobó un cliente se ve Aceptado.
+    Si falla, un documento que solo aprobó un cliente se ve Aceptado. Los
+    demás casos están en test_unit_estatus.py.
     """
-    acc = accesos_no_api
-    hoy_fijo(acc, mocker)
-    f = acc.ctr_f["documentos_de_cumplimiento"]
-    a = {f["aprobaciones"]: [{f["aprobacion_decision"]: d} for d in decisiones], f["vigencia_fin"]: vigencia_fin}
-
-    assert acc._doc_estatus(a) == esperado
+    assert estatus_del_documento(accesos_no_api, mocker, ["aprobado", "pendiente"]) == "Por revisar"
 
 
 # ------------------------------------------------------ subcontratación R-03
@@ -248,38 +236,29 @@ def relacion_padre(acc, estatus="activo", nivel=1, cliente=CLIENTE, contratista=
         f["estatus"]: estatus, f["nivel"]: nivel, f["cliente_id"]: cliente, f["contratista_id"]: contratista}}
 
 
+def validar_subcontratacion(acc, mocker, cliente=CONTRATISTA, contratista=SUBCONTRATISTA, contrato_vigente=True,
+                            **padre):
+    """Valida la relación hija contra un padre CLIENTE -> CONTRATISTA con un contrato que permite subcontratar."""
+    mocker.patch.object(acc, "CONTRATOS_FORM", 1)
+    mocker.patch.object(acc, "_ctr_find", return_value=[{"_id": "c1", "answers": {}}])
+    mocker.patch.object(acc, "ctr_calcular_estatus", return_value="Activo" if contrato_vigente else "Pausado")
+    return acc._rel_validar_subcontratacion(relacion_padre(acc, **padre), cliente, contratista)
+
+
 @pytest.mark.unit
 @pytest.mark.target("_rel_validar_subcontratacion", "_rel_cadena")
-@pytest.mark.parametrize("caso, padre_kw, cliente, contratista, contrato_vigente, error", [
-    ("ok", {}, CONTRATISTA, SUBCONTRATISTA, True, None),
-    ("padre inactivo", {"estatus": "inactivo"}, CONTRATISTA, SUBCONTRATISTA, True, "padre est"),
-    ("cliente equivocado", {}, OTRO_CLIENTE, SUBCONTRATISTA, True, "debe ser el contratista"),
-    ("nivel máximo", {"nivel": 3}, CONTRATISTA, SUBCONTRATISTA, True, "nivel m"),
-    ("ciclo", {}, CONTRATISTA, CLIENTE, True, "ciclo"),
-    ("sin contrato que lo permita", {}, CONTRATISTA, SUBCONTRATISTA, False, "permite subcontrataci"),
-])
-def test_subcontratacion_valida_padre_ciclos_nivel_y_contrato(accesos_no_api, mocker, caso, padre_kw, cliente,
-                                                               contratista, contrato_vigente, error):
+def test_no_se_subcontrata_sin_un_contrato_vigente_que_lo_permita(accesos_no_api, mocker):
     """
     TB-407 (R-03): una subcontratación solo se crea si la relación padre está
     activa, el cliente de la hija es el contratista del padre, no se pasa del
     nivel 3, el subcontratista no está ya en la cadena (ciclo) y algún
     contrato vigente del padre permite subcontratar. Si pasa, regresa el
     nivel de la hija. Si falla, se arman cadenas circulares o sin contrato
-    que las respalde.
+    que las respalde. Los demás casos están en test_unit_estatus.py.
     """
-    acc = accesos_no_api
-    mocker.patch.object(acc, "CONTRATOS_FORM", 1)
-    mocker.patch.object(acc, "_ctr_find", return_value=[{"_id": "c1", "answers": {}}])
-    mocker.patch.object(acc, "ctr_calcular_estatus", return_value="Activo" if contrato_vigente else "Pausado")
-    padre = relacion_padre(acc, **padre_kw)
-
-    if error is None:
-        assert acc._rel_validar_subcontratacion(padre, cliente, contratista) == 2
-        return
     with pytest.raises(Exception) as exc:
-        acc._rel_validar_subcontratacion(padre, cliente, contratista)
-    assert error in mensaje(exc), f"{caso}: {mensaje(exc)}"
+        validar_subcontratacion(accesos_no_api, mocker, contrato_vigente=False)
+    assert "permite subcontrataci" in mensaje(exc)
 
 
 # ------------------------------------------------------ registro público RG-01

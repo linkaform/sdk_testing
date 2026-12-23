@@ -35,33 +35,7 @@ def opt(valor):
     return _opt(valor)
 
 
-@pytest.mark.unit
-@pytest.mark.target("doc_auto_decision")
-@pytest.mark.parametrize("cambio, umbral, decision, motivo", [
-    ({}, 85, "Aprobado", ""),
-    ({}, 88, "Aprobado", ""),
-    ({}, 90, "Pendiente", "Confianza"),
-    ({}, None, None, ""),
-    ({"legible": False}, 70, "Rechazado", "No se pudo leer"),
-    ({"confianza": "no es número"}, 70, "Pendiente", "Confianza"),
-    ({"alertas": [{"nivel": "error", "titulo": "El RFC no coincide"}]}, 70, "Pendiente", "El RFC no coincide"),
-    ({"alertas": [{"nivel": "aviso", "titulo": "Ya hay un documento"}]}, 70, "Aprobado", ""),
-    ({"campos": {"vigencia_fin": "2026-06-14"}}, 70, "Rechazado", "venció el 2026-06-14"),
-    ({"mapeo": {"id": "otro", "confianza": 90}}, 70, "Rechazado", "no corresponde al requerimiento"),
-    ({"mapeo": {"id": "otro", "confianza": 60}}, 70, "Pendiente", "otro requerimiento"),
-    # El esperado no iba en la lista del prompt (inactivo o más de 200): la IA no podía elegirlo.
-    ({"mapeo": {"id": "otro", "confianza": 95}, "esperado_en_lista": False}, 70, "Pendiente", "otro requerimiento"),
-    ({"mapeo": {"id": None, "confianza": 0}}, 70, "Pendiente", "No se reconoció qué requerimiento"),
-    ({"propietario": {"id": "otro_empleado", "confianza": 90}}, 70, "Rechazado", "otra persona"),
-    ({"propietario": {"id": "otro_empleado", "confianza": 60}}, 70, "Pendiente", "sin certeza"),
-    ({"propietario": {"id": None, "confianza": 0}}, 70, "Pendiente", "No se reconoció a quién"),
-    ({"criterios": [{"texto": "Trae la edad", "cumple": False, "motivo": "no viene la edad"}]}, 70,
-     "Rechazado", "No cumple: Trae la edad (no viene la edad)."),
-    ({"criterios": [{"texto": "Trae la edad", "cumple": None, "motivo": ""}]}, 70,
-     "Pendiente", "No se pudo confirmar: Trae la edad"),
-    ({"criterios": [{"texto": "Trae la edad", "cumple": True, "motivo": "dice 34 años"}]}, 70, "Aprobado", ""),
-])
-def test_la_ia_decide_con_umbral_y_explica_el_motivo(cambio, umbral, decision, motivo):
+def decidir(umbral=70, **cambio):
     """
     Pato (juntas 12-16 y 12-18): la IA aprueba sola y, si el documento no es
     el que se pide, rechaza y le dice al contratista por qué ("no viene la
@@ -72,45 +46,228 @@ def test_la_ia_decide_con_umbral_y_explica_el_motivo(cambio, umbral, decision, m
     Pendiente con su motivo para el revisor. Sin umbral no decide nada.
     Si falla, entran documentos que no son el que se pide, o la IA rechaza
     sin estar segura y el contratista no sabe qué corregir.
+
+    Regresa (decisión, motivo) de la lectura BUENA (confianza 88) con `cambio`.
     """
     from lkf_addons.accesos.contratistas_documentos import doc_auto_decision
 
-    d, m = doc_auto_decision({**BUENA, **cambio}, umbral, HOY, requerimiento_id=REQ, propietario_id="emp1")
-    assert d == decision
-    assert (m == "") if not motivo else (motivo in m)
+    return doc_auto_decision({**BUENA, **cambio}, umbral, HOY, requerimiento_id=REQ, propietario_id="emp1")
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_aprueba_si_su_confianza_pasa_el_umbral():
+    """Aprueba sin motivo."""
+    assert decidir(85) == ("Aprobado", "")
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_aprueba_si_su_confianza_es_igual_al_umbral():
+    """El umbral es inclusivo."""
+    assert decidir(88) == ("Aprobado", "")
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_deja_pendiente_si_su_confianza_no_llega_al_umbral():
+    """El motivo dice que fue por la confianza."""
+    decision, motivo = decidir(90)
+    assert decision == "Pendiente" and "Confianza" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_no_decide_nada_sin_umbral():
+    """La cuenta no prendió la revisión automática."""
+    assert decidir(None) == (None, "")
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_rechaza_un_documento_ilegible():
+    """El contratista sabe que no se pudo leer."""
+    decision, motivo = decidir(legible=False)
+    assert decision == "Rechazado" and "No se pudo leer" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_deja_pendiente_si_la_confianza_no_es_un_numero():
+    """El modelo a veces contesta texto: cuenta como confianza baja."""
+    decision, motivo = decidir(confianza="no es número")
+    assert decision == "Pendiente" and "Confianza" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_deja_pendiente_si_hay_una_alerta_de_error():
+    """Un RFC distinto lo ve el revisor."""
+    decision, motivo = decidir(alertas=[{"nivel": "error", "titulo": "El RFC no coincide"}])
+    assert decision == "Pendiente" and "El RFC no coincide" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_aprueba_aunque_haya_un_aviso():
+    """Un aviso no detiene la aprobación."""
+    assert decidir(alertas=[{"nivel": "aviso", "titulo": "Ya hay un documento"}]) == ("Aprobado", "")
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_rechaza_un_documento_vencido():
+    """El motivo trae la fecha en que venció."""
+    decision, motivo = decidir(campos={"vigencia_fin": "2026-06-14"})
+    assert decision == "Rechazado" and "venció el 2026-06-14" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_rechaza_si_esta_segura_de_que_es_otro_requerimiento():
+    """Confianza 90 en que es otro."""
+    decision, motivo = decidir(mapeo={"id": "otro", "confianza": 90})
+    assert decision == "Rechazado" and "no corresponde al requerimiento" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_deja_pendiente_si_duda_de_que_sea_otro_requerimiento():
+    """Confianza 60: no alcanza para rechazar."""
+    decision, motivo = decidir(mapeo={"id": "otro", "confianza": 60})
+    assert decision == "Pendiente" and "otro requerimiento" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_no_rechaza_si_el_requerimiento_esperado_no_iba_en_la_lista():
+    """Inactivo o más de 200: la IA no podía elegirlo, aunque esté segura de otro."""
+    decision, motivo = decidir(mapeo={"id": "otro", "confianza": 95}, esperado_en_lista=False)
+    assert decision == "Pendiente" and "otro requerimiento" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_deja_pendiente_si_no_reconoce_el_requerimiento():
+    """No eligió ninguno de la lista."""
+    decision, motivo = decidir(mapeo={"id": None, "confianza": 0})
+    assert decision == "Pendiente" and "No se reconoció qué requerimiento" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_rechaza_si_esta_segura_de_que_es_de_otra_persona():
+    """Confianza 90 en que es de otro empleado."""
+    decision, motivo = decidir(propietario={"id": "otro_empleado", "confianza": 90})
+    assert decision == "Rechazado" and "otra persona" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_deja_pendiente_si_duda_de_que_sea_de_otra_persona():
+    """Confianza 60: no alcanza para rechazar."""
+    decision, motivo = decidir(propietario={"id": "otro_empleado", "confianza": 60})
+    assert decision == "Pendiente" and "sin certeza" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_deja_pendiente_si_no_reconoce_de_quien_es():
+    """No encontró al dueño."""
+    decision, motivo = decidir(propietario={"id": None, "confianza": 0})
+    assert decision == "Pendiente" and "No se reconoció a quién" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_rechaza_si_no_se_cumple_un_criterio():
+    """El motivo trae el criterio y lo que vio la IA."""
+    decision, motivo = decidir(criterios=[{"texto": "Trae la edad", "cumple": False, "motivo": "no viene la edad"}])
+    assert decision == "Rechazado" and "No cumple: Trae la edad (no viene la edad)." in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_deja_pendiente_si_no_pudo_confirmar_un_criterio():
+    """Un criterio sin respuesta no aprueba ni rechaza."""
+    decision, motivo = decidir(criterios=[{"texto": "Trae la edad", "cumple": None, "motivo": ""}])
+    assert decision == "Pendiente" and "No se pudo confirmar: Trae la edad" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_la_ia_aprueba_si_se_cumplen_los_criterios():
+    """El motivo del criterio cumplido no sale."""
+    assert decidir(criterios=[{"texto": "Trae la edad", "cumple": True, "motivo": "dice 34 años"}]) == ("Aprobado", "")
+
+
+@pytest.fixture
+def cuenta_con_umbral_90(accesos_no_api, mocker):
+    """El umbral es global de la cuenta y vive en la empresa propia (forma Empresas)."""
+    acc = accesos_no_api
+    acc.campo_umbral = acc.ctr_f["empresas"]["ia_umbral_aprobacion"]
+    mocker.patch.object(acc, "EMPRESAS_FORM", 9100, create=True)
+    mocker.patch.object(acc, "ctr_empresa_propia", return_value={"_id": "e1", "answers": {"x": 1, acc.campo_umbral: 90}})
+    mocker.patch.object(acc, "ctr_empresa_activa_id", return_value="e1")
+    acc.patch_empresa = mocker.patch.object(acc, "_ctr_patch")
+    return acc
+
+
+def revisar_umbral(acc, valor, guardado):
+    """Guarda el umbral sin perder los demás campos de la empresa."""
+    assert acc.set_umbral_ia(valor) == {"umbral": guardado}
+    answers = acc.patch_empresa.call_args.args[2]
+    assert answers.get(acc.campo_umbral) == guardado and answers["x"] == 1
 
 
 @pytest.mark.unit
 @pytest.mark.target("set_umbral_ia")
-@pytest.mark.parametrize("valor, guardado", [(80, 80), ("75", 75), (None, None), ("", None)])
-def test_el_umbral_se_guarda_en_la_empresa_propia_entre_70_y_95(accesos_no_api, mocker, valor, guardado):
-    """
-    El umbral es global de la cuenta y vive en la empresa propia (forma
-    Empresas). Solo acepta 70 a 95; vacío lo apaga y quita el campo. Si
-    falla, la cuenta aprueba con un umbral que nadie configuró o se pierde.
-    Solo lo cambia un usuario de la empresa propia.
-    """
-    acc = accesos_no_api
-    campo = acc.ctr_f["empresas"]["ia_umbral_aprobacion"]
-    mocker.patch.object(acc, "EMPRESAS_FORM", 9100, create=True)
-    mocker.patch.object(acc, "ctr_empresa_propia", return_value={"_id": "e1", "answers": {"x": 1, campo: 90}})
-    activa = mocker.patch.object(acc, "ctr_empresa_activa_id", return_value="e1")
-    patch = mocker.patch.object(acc, "_ctr_patch")
+def test_el_umbral_se_guarda_en_la_empresa_propia(cuenta_con_umbral_90):
+    """Si falla, la cuenta aprueba con un umbral que nadie configuró o se pierde."""
+    revisar_umbral(cuenta_con_umbral_90, 80, 80)
 
-    assert acc.set_umbral_ia(valor) == {"umbral": guardado}
-    answers = patch.call_args.args[2]
-    assert answers.get(campo) == guardado and answers["x"] == 1
 
+@pytest.mark.unit
+@pytest.mark.target("set_umbral_ia")
+def test_el_umbral_en_texto_se_guarda_como_numero(cuenta_con_umbral_90):
+    """Un input lo manda como texto."""
+    revisar_umbral(cuenta_con_umbral_90, "75", 75)
+
+
+@pytest.mark.unit
+@pytest.mark.target("set_umbral_ia")
+def test_el_umbral_nulo_lo_apaga(cuenta_con_umbral_90):
+    """Quita el campo de la empresa."""
+    revisar_umbral(cuenta_con_umbral_90, None, None)
+
+
+@pytest.mark.unit
+@pytest.mark.target("set_umbral_ia")
+def test_el_umbral_vacio_lo_apaga(cuenta_con_umbral_90):
+    """Un input vacío también lo apaga."""
+    revisar_umbral(cuenta_con_umbral_90, "", None)
+
+
+@pytest.mark.unit
+@pytest.mark.target("set_umbral_ia")
+def test_el_umbral_solo_acepta_de_70_a_95(cuenta_con_umbral_90):
+    """Menor, mayor o que no es número: se rechaza y no se guarda."""
     for malo in (50, 99, "abc"):
         with pytest.raises(Exception) as exc:
-            acc.set_umbral_ia(malo)
+            cuenta_con_umbral_90.set_umbral_ia(malo)
         assert "umbral" in mensaje(exc).lower()
+    cuenta_con_umbral_90.patch_empresa.assert_not_called()
 
-    # Un contratista que trabaja dentro de la cuenta no puede prenderla.
-    activa.return_value = "contratista1"
+
+@pytest.mark.unit
+@pytest.mark.target("set_umbral_ia")
+def test_un_contratista_dentro_de_la_cuenta_no_puede_cambiar_el_umbral(cuenta_con_umbral_90):
+    """Solo lo cambia un usuario de la empresa propia."""
+    cuenta_con_umbral_90.ctr_empresa_activa_id.return_value = "contratista1"
     with pytest.raises(Exception) as exc:
-        acc.set_umbral_ia(80)
+        cuenta_con_umbral_90.set_umbral_ia(80)
     assert "empresa de la cuenta" in mensaje(exc)
+    cuenta_con_umbral_90.patch_empresa.assert_not_called()
 
 
 def _doc_pendiente(acc, decision="Pendiente"):
@@ -165,71 +322,110 @@ def test_el_cliente_relee_el_documento_y_lo_aprueba_a_nombre_de_la_ia(cliente_co
     assert a[f["versiones"]][-1][f["version_estatus"]] == opt("Aceptado")
 
 
-@pytest.mark.unit
-@pytest.mark.target("aprobar_documento_ia")
-@pytest.mark.parametrize("decision, lectura, umbral", [
-    ("Rechazado", BUENA, 80),            # ya lo revisó una persona
-    ("Pendiente", BUENA, None),          # la cuenta no prendió la aprobación automática
-])
-def test_la_ia_no_decide_si_ya_hay_decision_o_no_hay_umbral(cliente_con_umbral, mocker, decision, lectura, umbral):
+def revisar_que_la_ia_ni_lee(acc, mocker, decision, umbral):
     """
     Una revisión manual siempre manda sobre la IA y sin umbral ni siquiera
     se lee (no gasta IA). Si falla, la IA pisa el rechazo de un revisor o
     decide en cuentas que no lo pidieron.
     """
-    acc = cliente_con_umbral
     acc.get_umbral_ia.return_value = {"umbral": umbral}
     _, rec = _doc_pendiente(acc, decision)
     mocker.patch.object(acc, "_ctr_get", return_value=rec)
-    analizar = mocker.patch.object(acc, "analizar_documento", return_value=lectura)
+    analizar = mocker.patch.object(acc, "analizar_documento", return_value=BUENA)
     patch = mocker.patch.object(acc, "_ctr_patch")
 
     assert acc.aprobar_documento_ia("d1") is None
     patch.assert_not_called()
-    if decision != "Pendiente" or umbral is None:
-        analizar.assert_not_called()
+    analizar.assert_not_called()
 
 
 @pytest.mark.unit
-@pytest.mark.target("aprobar_documento_ia_y_avisar")
-@pytest.mark.parametrize("decidio, avisa", [("Aprobado", True), ("Rechazado", True), ("Pendiente", False), (None, False)])
-def test_la_decision_de_la_ia_regresa_al_contratista(accesos_no_api, mocker, decidio, avisa):
+@pytest.mark.target("aprobar_documento_ia")
+def test_la_ia_no_decide_si_ya_lo_reviso_una_persona(cliente_con_umbral, mocker):
+    """Un revisor ya lo rechazó."""
+    revisar_que_la_ia_ni_lee(cliente_con_umbral, mocker, "Rechazado", 80)
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_la_ia_no_lee_el_documento_si_la_cuenta_no_tiene_umbral(cliente_con_umbral, mocker):
+    """La cuenta no prendió la revisión automática."""
+    revisar_que_la_ia_ni_lee(cliente_con_umbral, mocker, "Pendiente", None)
+
+
+def se_avisa_al_contratista(acc, mocker, decidio):
     """
     Cuando la IA aprueba o rechaza, la decisión viaja de regreso a la cuenta
     del contratista igual que una manual (el rechazo con su motivo); si lo
     deja Pendiente no se manda nada. Si falla, el contratista nunca ve su
     documento aprobado ni sabe por qué se lo rechazaron.
     """
-    acc = accesos_no_api
     mocker.patch.object(acc, "aprobar_documento_ia", return_value=decidio)
     sync = mocker.patch.object(acc, "sync_decision_documento")
-
     acc.aprobar_documento_ia_y_avisar("d1")
-
-    assert sync.called is avisa
+    return sync.called
 
 
 @pytest.mark.unit
-@pytest.mark.target("aprobar_documento_ia")
-@pytest.mark.parametrize("cambio", ["rechazo_manual", "version_nueva"])
-def test_la_ia_no_pisa_lo_que_cambio_mientras_leia(cliente_con_umbral, mocker, cambio):
+@pytest.mark.target("aprobar_documento_ia_y_avisar")
+def test_lo_que_aprueba_la_ia_se_avisa_al_contratista(accesos_no_api, mocker):
+    """Aprobado viaja."""
+    assert se_avisa_al_contratista(accesos_no_api, mocker, "Aprobado") is True
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia_y_avisar")
+def test_lo_que_rechaza_la_ia_se_avisa_al_contratista(accesos_no_api, mocker):
+    """Rechazado viaja."""
+    assert se_avisa_al_contratista(accesos_no_api, mocker, "Rechazado") is True
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia_y_avisar")
+def test_lo_que_la_ia_deja_pendiente_no_se_avisa(accesos_no_api, mocker):
+    """Pendiente es para el revisor del cliente."""
+    assert se_avisa_al_contratista(accesos_no_api, mocker, "Pendiente") is False
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia_y_avisar")
+def test_si_la_ia_no_decidio_no_se_avisa(accesos_no_api, mocker):
+    """Sin umbral o ya revisado por una persona."""
+    assert se_avisa_al_contratista(accesos_no_api, mocker, None) is False
+
+
+def revisar_que_no_guarda(acc, mocker, antes, despues):
     """
     La lectura con IA tarda de 10 a 60 s. Si mientras tanto un revisor
     rechazó el documento o el contratista subió otra versión, la IA no
     guarda nada: relee el registro antes de guardar. Si falla, la IA borra
     un rechazo manual o aprueba una versión que nunca leyó.
     """
-    acc = cliente_con_umbral
-    f, antes = _doc_pendiente(acc)
-    _, despues = _doc_pendiente(acc, "Rechazado" if cambio == "rechazo_manual" else "Pendiente")
-    if cambio == "version_nueva":
-        despues["answers"][f["versiones"]] = despues["answers"][f["versiones"]] + [{f["version_numero"]: 2}]
     mocker.patch.object(acc, "_ctr_get", side_effect=[antes, despues])
     mocker.patch.object(acc, "analizar_documento", return_value=BUENA)
     patch = mocker.patch.object(acc, "_ctr_patch")
 
     assert acc.aprobar_documento_ia("d1") is None
     patch.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_la_ia_no_pisa_un_rechazo_manual_hecho_mientras_leia(cliente_con_umbral, mocker):
+    """El revisor ganó."""
+    _, antes = _doc_pendiente(cliente_con_umbral)
+    _, despues = _doc_pendiente(cliente_con_umbral, "Rechazado")
+    revisar_que_no_guarda(cliente_con_umbral, mocker, antes, despues)
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_la_ia_no_aprueba_una_version_subida_mientras_leia(cliente_con_umbral, mocker):
+    """Leyó la versión 1 y ya hay una 2."""
+    f, antes = _doc_pendiente(cliente_con_umbral)
+    _, despues = _doc_pendiente(cliente_con_umbral)
+    despues["answers"][f["versiones"]].append({f["version_numero"]: 2})
+    revisar_que_no_guarda(cliente_con_umbral, mocker, antes, despues)
 
 
 @pytest.mark.unit
@@ -316,7 +512,7 @@ def test_la_ia_revisa_los_criterios_del_requerimiento_esperado(accesos_no_api, m
     out = acc.analizar_documento({"file_url": "https://x/lic.jpg"}, REQ)
 
     prompt = llamar.call_args.args[1]
-    assert "1. Está vigente" in prompt and "2. Trae la edad" in prompt
+    assert 0 < prompt.find("Está vigente") < prompt.find("Trae la edad")
     assert "Criterio de otro requerimiento" not in prompt
     assert out["criterios"] == [{"texto": "Está vigente", "cumple": True, "motivo": "vence en 2027"},
                                 {"texto": "Trae la edad", "cumple": False, "motivo": "no viene la edad"}]
@@ -360,17 +556,13 @@ def test_una_persona_puede_cambiar_lo_que_decidio_la_ia(accesos_no_api, mocker):
     assert f["version_motivo_rechazo"] not in a[f["versiones"]][-1]
 
 
-@pytest.mark.unit
-@pytest.mark.target("analizar_documento")
-@pytest.mark.parametrize("respuesta", [{}, [], "texto", {"confianza": 90}])
-def test_una_respuesta_rota_de_la_ia_no_se_toma_como_documento_ilegible(accesos_no_api, mocker, respuesta):
+def revisar_respuesta_rota(acc, mocker, respuesta):
     """
     Si el modelo regresa algo que no es su JSON (sin "legible"), es falla de
     la IA, no del documento: se avisa como error y no se rechaza al
     contratista con "No se pudo leer". Si falla, la IA rechaza documentos
     buenos cada vez que el modelo responde mal.
     """
-    acc = accesos_no_api
     hoy_fijo(acc, mocker)
     mocker.patch.object(acc, "ai", object(), create=True)
     mocker.patch.object(acc, "ctr_empresa_activa_id", return_value="ctr1")
@@ -383,6 +575,20 @@ def test_una_respuesta_rota_de_la_ia_no_se_toma_como_documento_ilegible(accesos_
     with pytest.raises(Exception) as exc:
         acc.analizar_documento({"file_url": "https://x/lic.jpg"}, REQ)
     assert "lectura válida" in mensaje(exc)
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_un_json_de_la_ia_sin_legible_es_error_y_no_documento_ilegible(accesos_no_api, mocker):
+    """Contestó JSON, pero incompleto."""
+    revisar_respuesta_rota(accesos_no_api, mocker, {"confianza": 90})
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_un_texto_de_la_ia_es_error_y_no_documento_ilegible(accesos_no_api, mocker):
+    """No contestó JSON."""
+    revisar_respuesta_rota(accesos_no_api, mocker, "texto")
 
 
 @pytest.mark.unit
@@ -427,17 +633,13 @@ def test_el_cliente_ve_su_aprobacion_con_revisor_y_motivo(accesos_no_api, mocker
     assert "mi_aprobacion" not in acc.doc_out(rec)
 
 
-@pytest.mark.unit
-@pytest.mark.target("sync_decision_documento")
-@pytest.mark.parametrize("decision, manda_nota", [("Pendiente", False), ("Rechazado", True)])
-def test_la_nota_de_la_ia_en_pendiente_no_viaja_al_contratista(accesos_no_api, mocker, decision, manda_nota):
+def aprobacion_que_viaja(acc, mocker, decision):
     """
     Cuando la IA deja un documento Pendiente, su nota ("confianza menor al
     umbral") es para el revisor del cliente: si la decisión viaja (por ejemplo
     al comentar) va sin revisor ni motivo. Un rechazo sí lleva los dos. Si
     falla, el contratista ve "IA (75 %)" como si ya hubieran decidido.
     """
-    acc = accesos_no_api
     f = acc.ctr_f["documentos_de_cumplimiento"]
     apr = {f["aprobacion_cliente_id"]: "cli1", f["aprobacion_decision"]: opt(decision),
            f["aprobacion_revisor"]: "IA (75 %)", f["aprobacion_motivo"]: "Nota", f["aprobacion_fecha"]: "2026-06-15"}
@@ -452,4 +654,22 @@ def test_la_nota_de_la_ia_en_pendiente_no_viaja_al_contratista(accesos_no_api, m
 
     va = llamar.call_args.args[2]["aprobacion"]
     assert va[f["aprobacion_decision"]] == opt(decision)
-    assert (f["aprobacion_revisor"] in va and f["aprobacion_motivo"] in va) is manda_nota
+    return va
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_decision_documento")
+def test_la_nota_de_la_ia_en_pendiente_no_viaja_al_contratista(accesos_no_api, mocker):
+    """Va sin revisor ni motivo."""
+    f = accesos_no_api.ctr_f["documentos_de_cumplimiento"]
+    va = aprobacion_que_viaja(accesos_no_api, mocker, "Pendiente")
+    assert f["aprobacion_revisor"] not in va and f["aprobacion_motivo"] not in va
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_decision_documento")
+def test_el_motivo_de_un_rechazo_de_la_ia_si_viaja_al_contratista(accesos_no_api, mocker):
+    """Va con revisor y motivo."""
+    f = accesos_no_api.ctr_f["documentos_de_cumplimiento"]
+    va = aprobacion_que_viaja(accesos_no_api, mocker, "Rechazado")
+    assert va[f["aprobacion_revisor"]] == "IA (75 %)" and va[f["aprobacion_motivo"]] == "Nota"

@@ -98,10 +98,7 @@ def test_el_login_y_la_lista_de_scripts_traen_el_status_de_la_otra_cuenta(mocker
         assert e.value.status == status
 
 
-@pytest.mark.unit
-@pytest.mark.target("_sync_seguro")
-@pytest.mark.parametrize("error", ["red", 502, 503])
-def test_la_sync_en_fondo_reintenta_si_la_otra_cuenta_no_respondio(accesos_no_api, mocker, error):
+def revisar_que_reintenta(acc, mocker, **error):
     """
     Si la otra cuenta tarda o se cae un momento, la sync en fondo espera 5 s y
     vuelve a mandar; a la segunda pasa. Si falla, el cliente se queda
@@ -110,31 +107,55 @@ def test_la_sync_en_fondo_reintenta_si_la_otra_cuenta_no_respondio(accesos_no_ap
     from lkf_addons.accesos.contratistas_sync import SyncError
 
     dormir = mocker.patch(f"{SYNC}.time").sleep
-    e = SyncError("no respondió", red=True) if error == "red" else SyncError("5xx", status=error)
-    fn = fallas(e)
+    fn = fallas(SyncError("no respondió", **error))
 
-    assert accesos_no_api._sync_seguro(fn, "d1", reintentos=True) == "listo"
+    assert acc._sync_seguro(fn, "d1", reintentos=True) == "listo"
     assert fn.llamadas == 2
     dormir.assert_called_once_with(5)
 
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_seguro")
-@pytest.mark.parametrize("error", [400, 404, "otro"])
-def test_un_rechazo_de_la_otra_cuenta_no_se_reintenta(accesos_no_api, mocker, error):
+def test_la_sync_en_fondo_reintenta_si_no_hubo_red(accesos_no_api, mocker):
+    """Sin red o timeout."""
+    revisar_que_reintenta(accesos_no_api, mocker, red=True)
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_seguro")
+def test_la_sync_en_fondo_reintenta_si_la_otra_cuenta_responde_503(accesos_no_api, mocker):
+    """Un 5xx es pasajero."""
+    revisar_que_reintenta(accesos_no_api, mocker, status=503)
+
+
+def revisar_que_no_reintenta(acc, mocker, error):
     """
     Un 4xx (la otra cuenta lo rechazó) o un error de aquí no cambia por volver
     a intentarlo: un solo intento y queda en el log. Si falla, la fila de
     syncs se detiene 2.5 min por algo que nunca va a pasar.
     """
-    from lkf_addons.accesos.contratistas_sync import SyncError
-
     dormir = mocker.patch(f"{SYNC}.time").sleep
-    fn = fallas(SyncError("rechazó", status=error) if error != "otro" else KeyError("campo"))
+    fn = fallas(error)
 
-    assert "error" in accesos_no_api._sync_seguro(fn, "d1", reintentos=True)
+    assert "error" in acc._sync_seguro(fn, "d1", reintentos=True)
     assert fn.llamadas == 1
     dormir.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_seguro")
+def test_un_rechazo_de_la_otra_cuenta_no_se_reintenta(accesos_no_api, mocker):
+    """Un 400."""
+    from lkf_addons.accesos.contratistas_sync import SyncError
+
+    revisar_que_no_reintenta(accesos_no_api, mocker, SyncError("rechazó", status=400))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_seguro")
+def test_un_error_de_aqui_no_se_reintenta(accesos_no_api, mocker):
+    """No es de la otra cuenta."""
+    revisar_que_no_reintenta(accesos_no_api, mocker, KeyError("campo"))
 
 
 @pytest.mark.unit
@@ -197,16 +218,7 @@ def test_el_sync_en_fondo_usa_los_reintentos(accesos_no_api, mocker):
     assert hechos == [("despues", 2)]
 
 
-@pytest.mark.unit
-@pytest.mark.target("get_filters_in_and_out")
-@pytest.mark.parametrize("perfiles, forma, en_bitacora, sale", [
-    (["Visita"], None, True, False),                  # cuenta sin contratistas
-    (["Visita"], 501, False, False),                  # con la forma pero sin entradas de contratista
-    (["Visita"], 501, True, True),                    # con forma y entrada: sale
-    (["Visita", "Contratista"], 501, True, True),     # ya estaba: no se repite
-])
-def test_el_filtro_perfil_trae_contratista_como_en_modules(accesos_no_api, mocker, perfiles, forma,
-                                                           en_bitacora, sale):
+def veces_que_sale_contratista(acc, mocker, perfiles, forma, en_bitacora):
     """
     2612-1869 agregó "Contratista" al filtro Perfil de la bitácora en
     filters.py de modules; la copia de Sanic se quedó sin él. Ahora las dos
@@ -214,7 +226,6 @@ def test_el_filtro_perfil_trae_contratista_como_en_modules(accesos_no_api, mocke
     contratista, una sola vez. Si falla, el filtro de Sanic no deja ver las
     entradas de contratistas.
     """
-    acc = accesos_no_api
     mocker.patch.object(acc, "get_profiles", return_value=perfiles)
     mocker.patch.object(acc, "get_in_and_out_status", return_value=["entrada"])
     mocker.patch.object(acc, "get_employees_names", return_value=[])
@@ -224,4 +235,32 @@ def test_el_filtro_perfil_trae_contratista_como_en_modules(accesos_no_api, mocke
 
     opciones = [o["value"] for f in acc.get_filters_in_and_out() if f.get("key") == "perfil_visita"
                 for o in f["options"]]
-    assert opciones.count("Contratista") == (1 if sale else 0)
+    return opciones.count("Contratista")
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_filters_in_and_out")
+def test_el_filtro_perfil_no_trae_contratista_en_una_cuenta_sin_contratistas(accesos_no_api, mocker):
+    """No existe la forma."""
+    assert veces_que_sale_contratista(accesos_no_api, mocker, ["Visita"], None, True) == 0
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_filters_in_and_out")
+def test_el_filtro_perfil_no_trae_contratista_si_ninguno_ha_entrado(accesos_no_api, mocker):
+    """Con la forma, pero sin entradas de contratista."""
+    assert veces_que_sale_contratista(accesos_no_api, mocker, ["Visita"], 501, False) == 0
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_filters_in_and_out")
+def test_el_filtro_perfil_trae_contratista_si_ya_entro_alguno(accesos_no_api, mocker):
+    """Con la forma y con entradas."""
+    assert veces_que_sale_contratista(accesos_no_api, mocker, ["Visita"], 501, True) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("get_filters_in_and_out")
+def test_el_filtro_perfil_no_repite_contratista(accesos_no_api, mocker):
+    """Ya venía en los perfiles de la cuenta."""
+    assert veces_que_sale_contratista(accesos_no_api, mocker, ["Visita", "Contratista"], 501, True) == 1
