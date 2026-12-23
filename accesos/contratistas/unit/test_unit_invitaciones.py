@@ -370,3 +370,15 @@ def test_completar_acepta_una_sola_vez_a_la_vez(cuenta, mocker):
         seguir.set()
 
     assert llamada.call_count == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("solicitar_cuenta")
+def test_la_solicitud_avisa_al_correo_de_soporte_de_la_cuenta(cuenta, mocker):
+    """En producción cada cuenta se configura en su account_settings.py, no en el ambiente."""
+    mocker.patch.dict(cuenta.settings.config, {"CONTRATISTAS_CORREO_SOPORTE": "soporte@ejemplo.mx"})
+    conexion_id, token = invitar(cuenta)
+
+    cuenta.solicitar_cuenta(conexion_id, token, SOLICITUD)
+
+    assert [c for c, _ in cuenta.correos] == ["contacto@montajes.mx", "soporte@ejemplo.mx"]
