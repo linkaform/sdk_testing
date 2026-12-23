@@ -67,12 +67,14 @@ def test_create_access_pass_folio_formato_valido(accesos_api):
     El campo 'folio' (identificador legible) debe venir con un formato
     valido. Un folio mal formado rompe la impresion del pase o su
     busqueda posterior.
+    Desde addons d79d209 el folio es PE/AAMMDD-consecutivo (p. ej.
+    PE/261223-133). Sanic aun no lo genera (2612-1944).
     """
     accesos_api.use_api = False
     res = accesos_api.create_access_pass(_build_pase())
     folio = res.get('json', {}).get('folio')
     assert isinstance(folio, str)
-    assert re.match(r'^\d+(-\d+)?$', folio), f"Folio con formato inesperado: {folio}"
+    assert re.match(r'^PE/\d{6}-\d+$', folio), f"Folio con formato inesperado: {folio}"
 
 
 @pytest.mark.integration
