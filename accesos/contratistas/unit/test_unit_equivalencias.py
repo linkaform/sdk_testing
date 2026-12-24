@@ -413,3 +413,30 @@ def test_un_cliente_no_ve_en_el_empleado_lo_que_no_se_le_compartio(yo):
     assert "privado.pdf" not in str(yo.list_documentos_empleado("ana"))
     yo.ctr_empresa_activa_id.return_value = YO
     assert "privado.pdf" in str(yo.list_documentos_empleado("ana"))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_decision_documento")
+def test_lo_que_el_cliente_vio_sin_requerimiento_no_aprueba_el_suyo(yo, mocker):
+    """Se quitó la equivalencia y se volvió a poner, y el envío sigue en la cola."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    pares = [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}]
+    con_documento(yo, INE_NORTE, {NORTE: "aprobado"})
+    yo.save_equivalencias(f"rel-{SUR}", pares)
+    yo.save_equivalencias(f"rel-{SUR}", [])
+    alla = yo._eqv_answers_para(f"rel-{SUR}")(yo.formas[DOCUMENTOS][0]["answers"]).get(f["requerimiento_id"]) or ""
+    assert alla == ""
+    yo.save_equivalencias(f"rel-{SUR}", pares)
+    with pytest.raises(Exception, match="requerimiento"):
+        yo._sync_in_decision_documento(yo, f"rel-{SUR}", {
+            "documento_id": "doc0", "version": 1, "requerimiento": alla,
+            "aprobacion": {f["aprobacion_decision"]: "aprobado"}})
+    assert decisiones(yo)[SUR] == "pendiente"
+    # El cuadre de la noche lo vuelve a mandar.
+    mocker.patch.object(yo, "cr", mocker.Mock(**{"find.return_value": []}))
+    mocker.patch.object(yo, "_sync_sujetos_en_contrato", return_value=lambda a: True)
+    mocker.patch.object(yo, "_ctr_find", return_value=yo.formas[DOCUMENTOS])
+    mocker.patch("lkf_addons.accesos.contratistas_sync.threading.Thread")
+    res = yo._sync_in_cuadrar_documentos(yo, f"rel-{SUR}", {"documentos": [
+        {"id": "doc0", "versiones": 1, "decision": "Pendiente", "fecha": "", "requerimiento": alla, "comentarios": []}]})
+    assert res["enviando"] == 1
