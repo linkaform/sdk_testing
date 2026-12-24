@@ -44,7 +44,7 @@ def huellas(acc, *textos):
 
 
 def alla(acc, rid=D1, versiones=1, decision="Pendiente", fecha="", textos=()):
-    return {"id": rid, "versiones": versiones, "decision": decision, "fecha": fecha,
+    return {"id": rid, "versiones": versiones, "decision": decision, "fecha": fecha, "requerimiento": "",
             "comentarios": huellas(acc, *textos)}
 
 
@@ -387,3 +387,11 @@ def test_un_recalculo_manual_solo_omite_la_tarea_de_contratistas(cuenta, mocker)
 
     assert cuenta.correr_tareas_diarias()["contratistas"]["contratos"] == 0
     assert not cuenta.RECALCULO.locked()
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_cuadrar_documentos")
+def test_se_manda_si_el_cliente_lo_tiene_con_otro_requerimiento(cuenta, mocker):
+    """Cambió el mapeo y no llegó: su aprobación era de otro requerimiento y no se pide."""
+    tiene = {**alla(cuenta, decision="Aprobado", fecha="x"), "requerimiento": "viejo"}
+    assert cuadrar(cuenta, mocker, documento(cuenta), tiene) == ([D1], [])

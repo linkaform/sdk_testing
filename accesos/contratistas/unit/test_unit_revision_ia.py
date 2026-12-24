@@ -123,7 +123,7 @@ def test_con_criterios_y_sin_prompt_no_se_piden_indicaciones(cuenta):
 def aprobacion_que_ve(acc, empresa, decision):
     """La aprobación de cli1 como la recibe `empresa`. La nota puede citar el prompt."""
     f = acc.ctr_f["documentos_de_cumplimiento"]
-    rec = {"_id": "d1", "answers": {f["aprobaciones"]: [{
+    rec = {"_id": "d1", "answers": {f["dueno_empresa_id"]: "ctr1", f["aprobaciones"]: [{
         f["aprobacion_cliente_id"]: "cli1", f["aprobacion_decision"]: opt(decision), f["aprobacion_motivo"]: "no trae sello"}]}}
     return acc.doc_out(rec, empresa)["aprobaciones"][0]
 
