@@ -83,4 +83,5 @@ def test_si_linkaform_no_cierra_el_rondin_sigue_en_la_bandeja(cierre):
 def test_si_couchdb_no_responde_el_rondin_se_cierra_igual(cierre):
     """Si falla, un problema de CouchDB vuelve a dejar los rondines abiertos."""
     cierre["couch"].set_db.side_effect = RuntimeError("sin CouchDB")
+    cierre["acc"].get_couch_user_db.side_effect = RuntimeError("sin CouchDB")
     assert cierre["acc"].close_rondines([rondin(RONDIN_ID, USER_ID_GUARDIA)]) == PATCH_OK
