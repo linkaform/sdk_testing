@@ -298,6 +298,16 @@ def test_lo_aprobado_no_pasa_a_otro_empleado(cuenta):  # noqa: F811
 
 
 @pytest.mark.unit
+@pytest.mark.target("_sync_in_documento", "_doc_cambio_destino")
+def test_reenviar_sin_cambios_no_quita_la_aprobacion(cuenta):  # noqa: F811
+    """El cuadre diario reenvía documentos: si falla, todo lo aprobado regresa a Por revisar."""
+    igual = {"dueno_tipo": opt("Persona"), "dueno_empleado_id": "juan", "periodo_clave": "2026-05", "requerimiento_id": "ine"}
+    cuenta.doc = documento_sync(cuenta, "Aprobado", **igual)
+    recibir(cuenta, documento_sync(cuenta, "Pendiente", **igual))
+    assert previa_de(cuenta.acc, cuenta.guardado)[0] == opt("Aprobado")
+
+
+@pytest.mark.unit
 @pytest.mark.target("_sync_in_documento")
 def test_la_otra_cuenta_no_borra_un_documento_con_una_version_aprobada(cuenta):  # noqa: F811
     """El cliente se quedaría sin lo que aprobó y el contrato bajaría."""
