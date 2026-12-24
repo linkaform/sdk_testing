@@ -158,6 +158,20 @@ def test_con_la_cuenta_del_contratista_caida_vale_la_llave_guardada(caseta):
 
 @pytest.mark.unit
 @pytest.mark.target("_qr_firma_valida")
+def test_con_la_conexion_suspendida_no_se_llama_a_la_otra_cuenta(caseta):
+    """Vale la llave que ya se tenía; la firma de esta cuenta sigue sin valer."""
+    from lkf_addons.accesos.contratistas_qr import llave_publica
+
+    estado = caseta.ctr_f["conexiones_entre_cuentas"]["estado"]
+    caseta._qr_conexion_de.return_value = {"_id": "con1", "answers": {estado: "suspendida"}}
+    caseta.guardadas["con1"] = {"llave": llave_publica(SUYA), "leida": AHORA - 25 * HORA}
+    assert motivos(caseta, generado(0)) == []
+    assert "no es válido" in motivos(caseta, generado(0, llave=MIA))[0]
+    caseta.sync_llamar.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("_qr_firma_valida")
 def test_el_cliente_no_firma_por_un_contratista_conectado(caseta):
     """Solo la cuenta del contratista genera el QR de su gente."""
     assert "no es válido" in motivos(caseta, generado(0, llave=MIA))[0]
