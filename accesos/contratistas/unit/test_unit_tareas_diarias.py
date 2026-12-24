@@ -147,7 +147,7 @@ def sin_guardar_si_linkaform_responde(acc, mocker, status, guardo):
     forma.rows = {f"{n:024x}": {**r, "_id": f"{n:024x}"} for n, r in enumerate(forma.rows.values(), 1)}
     forma.hoy(date(2026, 12, 23))
     mocker.patch.object(acc, "_ctr_find", side_effect=lambda form, match=None, **k: [
-        forma.rows[str(i)] for i in match["_id"]["$in"]])
+        forma.rows[str(i)] for i in (match or {}).get("_id", {}).get("$in", [])])
 
     def responde(answers, form, record_id):
         if guardo:
