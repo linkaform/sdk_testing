@@ -469,9 +469,10 @@ def test_el_qr_del_empleado_lleva_prefijo_y_la_caseta_lo_entiende_con_o_sin_el(a
     registra en la bitácora el id sin prefijo. Si falla, la caseta no
     encuentra al empleado o la salida no empata con su entrada.
     """
-    from lkf_addons.accesos.contratistas_acceso import id_de_qr, qr_empleado
+    from lkf_addons.accesos.contratistas_qr import id_de_qr, qr_firmado
 
-    assert qr_empleado(EMPLEADO_ID) == f"EMP:{EMPLEADO_ID}"
+    assert qr_firmado(EMPLEADO_ID, "llave").startswith(f"EMP:{EMPLEADO_ID.upper()}.")
+    assert id_de_qr(qr_firmado(EMPLEADO_ID, "llave")) == EMPLEADO_ID
     assert id_de_qr(f"EMP:{EMPLEADO_ID}") == id_de_qr(f"emp:{EMPLEADO_ID} ") == id_de_qr(EMPLEADO_ID) == EMPLEADO_ID
 
     acc = accesos_no_api
