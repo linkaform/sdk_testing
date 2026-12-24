@@ -29,13 +29,19 @@ class Coleccion:
 
     def _este(self, q):
         d = self.docs.get(q["_id"])
-        return d if d and all(d[k] <= v["$lte"] if isinstance(v, dict) else d.get(k) == v for k, v in q.items()) else None
+        plano = {**d, **{f"va.{k}": v for k, v in (d.get("va") or {}).items()}} if d else {}
+        return d if d and all(d[k] <= v["$lte"] if isinstance(v, dict) else plano.get(k) == v for k, v in q.items()) else None
 
     def find_one(self, q):
         d = self._este(q)
         return dict(d) if d else None
 
-    def update_one(self, q, cambio):
+    def find_one_and_update(self, q, cambio):
+        antes = self.find_one(q)
+        self.update_one(q, cambio)
+        return antes
+
+    def update_one(self, q, cambio, upsert=False):
         d = self._este(q)
         if d:
             d.update(cambio["$set"])
@@ -45,7 +51,7 @@ class Coleccion:
             del self.docs[q["_id"]]
 
     def find(self, q, campos=None):
-        self.listos = [d for d in self.docs.values() if d["proximo"] <= q["proximo"]["$lte"]]
+        self.listos = [d for d in self.docs.values() if all(d[k] <= v["$lte"] for k, v in q.items())]
         return self
 
     def sort(self, orden):
@@ -67,9 +73,15 @@ def paso(acc, nombre, efecto):
 def cuenta(accesos_no_api, mocker):
     accesos_no_api.__dict__["_sync_cola"] = Coleccion()
     accesos_no_api.CONEXIONES_FORM = 9
+    mocker.patch.object(accesos_no_api, "net")  # sync_atorados
     mocker.patch(f"{SYNC}.time")
     mocker.patch("lkf_addons.accesos.contratistas_sync_cola.time")
     return accesos_no_api
+
+
+def envejecer(acc, clave):
+    """Como si el envío llevara un rato en la cola: lo recién anotado no se retoma."""
+    acc._cola().docs[clave]["creado"] -= timedelta(minutes=5)
 
 
 def caida(*_):
@@ -117,6 +129,7 @@ def test_lo_que_no_se_pudo_mandar_se_retoma_despues(cuenta, mocker):
     assert cuenta.sync_retomar() == 0, "Se insistió antes de tiempo"
 
     fila["proximo"] = datetime.utcnow() - timedelta(seconds=1)
+    envejecer(cuenta, "sync_documento:d1")
     bien = paso(cuenta, "sync_documento", lambda *_: [])
     assert cuenta.sync_retomar() == 1
     assert bien.llamadas == [("d1",)] and cuenta._cola().docs == {}
@@ -130,7 +143,67 @@ def test_un_reinicio_a_medias_no_pierde_el_envio(cuenta, mocker):
     mocker.patch(f"{SYNC}.threading.Thread")  # el hilo nunca corre
     cuenta._sync_en_fondo((cuenta.sync_personal_a_cliente, ("c1",), {}))
     assert bien.llamadas == []
+    envejecer(cuenta, "sync_personal_a_cliente:c1")
     assert cuenta.sync_retomar() == 1 and bien.llamadas == [("c1",)]
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_retomar")
+def test_la_vuelta_no_repite_lo_que_se_acaba_de_anotar(cuenta):
+    """Lo está mandando su propio hilo, quizá en otro servidor: se mandaría dos veces."""
+    fn = paso(cuenta, "sync_documento", lambda *_: [])
+    clave = cuenta._cola_anotar(cuenta.sync_documento, ("d1",), {})
+    assert cuenta.sync_retomar() == 0 and fn.llamadas == []
+    envejecer(cuenta, clave)
+    assert cuenta.sync_retomar() == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_en_fondo", "_cola_sin_fila")
+def test_si_no_se_puede_tomar_la_fila_el_envio_se_queda_y_lo_dice(cuenta, mocker):
+    """El hilo moría sin dejar rastro y nadie sabía en qué servidor pasó."""
+    fila = mocker.patch(f"{SYNC}._SYNC_FILA")
+    fila.acquire.side_effect = PermissionError("sin permiso")
+    fn = paso(cuenta, "sync_documento", lambda *_: [])
+    en_fondo(cuenta, mocker, (cuenta.sync_documento, ("d1",), {}))
+    va = cuenta._cola().docs["sync_documento:d1"]["va"]
+    assert fn.llamadas == [] and "sin permiso" in va["en"] and va["contenedor"]
+    fila.release.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cola_correr")
+def test_mientras_uno_manda_otro_servidor_no_lo_repite(cuenta):
+    """Dos envíos a la vez pueden dejar en el cliente la versión vieja."""
+    clave = "sync_documento:d1"
+
+    otro_servidor = []
+
+    def otro(*_):
+        envejecer(cuenta, clave)  # un envío lento, ya pasó el margen de lo recién anotado
+        otro_servidor.extend([cuenta.sync_retomar(), cuenta._cola_correr(clave, retomado=True)])
+        return []
+
+    fn = paso(cuenta, "sync_documento", otro)
+    cuenta._cola_anotar(cuenta.sync_documento, ("d1",), {})
+    cuenta._cola_correr(clave)
+    assert otro_servidor == [0, False]
+    assert len(fn.llamadas) == 1 and cuenta._cola().docs == {}
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_retomar", "_cola_contar_atorado")
+def test_lo_que_se_rescata_deja_dicho_donde_se_quedo(cuenta, mocker):
+    """El renglón se borra al mandarse. Contarlo nunca impide el envío, ni uno de antes sin ese dato."""
+    atorados = cuenta.net.get_collections.return_value
+    atorados.update_one.side_effect = Exception("sin permiso")
+    fn = paso(cuenta, "sync_documento", lambda *_: [])
+    for doc in ("d1", "d2"):
+        envejecer(cuenta, cuenta._cola_anotar(cuenta.sync_documento, (doc,), {}))
+    del cuenta._cola().docs["sync_documento:d2"]["va"]
+    assert cuenta.sync_retomar() == 2 and len(fn.llamadas) == 2
+    assert atorados.update_one.call_count == 1
+    assert atorados.update_one.call_args.args[0]["_id"].endswith(":en la fila")
 
 
 @pytest.mark.unit
@@ -164,8 +237,8 @@ def test_otro_worker_no_repite_lo_que_acaba_de_fallar(cuenta):
     """Cuatro workers con la misma lista tenían la fila ocupada media hora."""
     fn = paso(cuenta, "sync_documento", caida)
     clave = cuenta._cola_anotar(cuenta.sync_documento, ("d1",), {})
-    assert cuenta._cola_correr(clave, si_toca=True) is True
-    assert cuenta._cola_correr(clave, si_toca=True) is False
+    assert cuenta._cola_correr(clave) is True
+    assert cuenta._cola_correr(clave) is False
     assert len(fn.llamadas) == 1
 
 
