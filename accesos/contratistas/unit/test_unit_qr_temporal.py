@@ -108,7 +108,7 @@ def test_un_qr_con_fecha_futura_no_pasa(caseta):
 
 
 @pytest.mark.unit
-@pytest.mark.target("_qr_firma_de_mi_contratista")
+@pytest.mark.target("_qr_firma_valida")
 def test_la_llave_del_contratista_se_pide_una_sola_vez(caseta):
     """Preguntar en cada lectura haría esperar a la fila de la caseta."""
     assert motivos(caseta, generado(0)) == motivos(caseta, generado(1)) == []
@@ -117,7 +117,7 @@ def test_la_llave_del_contratista_se_pide_una_sola_vez(caseta):
 
 
 @pytest.mark.unit
-@pytest.mark.target("_qr_firma_de_mi_contratista")
+@pytest.mark.target("_qr_firma_valida")
 def test_si_el_contratista_cambio_su_apikey_se_pide_la_llave_nueva(caseta):
     """Con la llave guardada vieja nadie de esa empresa podría entrar."""
     from lkf_addons.accesos.contratistas_qr import llave_publica
@@ -132,6 +132,35 @@ def test_si_no_se_puede_comprobar_se_dice_y_no_entra(caseta):
     """Primera lectura con la cuenta del contratista caída."""
     caseta.sync_llamar.side_effect = Exception("no respondió")
     assert "No se pudo comprobar" in motivos(caseta, generado(0))[0]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_qr_firma_valida")
+def test_una_llave_que_el_contratista_cambio_deja_de_servir_al_dia(caseta):
+    """Si le robaron la APIKEY y la cambió, los QR de la vieja no siguen entrando."""
+    from lkf_addons.accesos.contratistas_qr import llave_publica
+
+    robada = {"llave": llave_publica("apikey-robada"), "leida": AHORA - 25 * HORA}
+    caseta.guardadas["con1"] = robada
+    assert "no es válido" in motivos(caseta, generado(0, llave="apikey-robada"))[0]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_qr_firma_valida")
+def test_con_la_cuenta_del_contratista_caida_vale_la_llave_guardada(caseta):
+    """Aunque ya tocara volver a pedirla: la caseta no se detiene."""
+    from lkf_addons.accesos.contratistas_qr import llave_publica
+
+    caseta.guardadas["con1"] = {"llave": llave_publica(SUYA), "leida": AHORA - 25 * HORA}
+    caseta.sync_llamar.side_effect = Exception("no respondió")
+    assert motivos(caseta, generado(0)) == []
+
+
+@pytest.mark.unit
+@pytest.mark.target("_qr_firma_valida")
+def test_el_cliente_no_firma_por_un_contratista_conectado(caseta):
+    """Solo la cuenta del contratista genera el QR de su gente."""
+    assert "no es válido" in motivos(caseta, generado(0, llave=MIA))[0]
 
 
 @pytest.mark.unit
