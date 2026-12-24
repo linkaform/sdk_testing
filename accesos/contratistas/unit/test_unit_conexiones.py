@@ -158,7 +158,8 @@ def test_el_contratista_recibe_el_motivo_del_rechazo_en_la_version(accesos_no_ap
     hilo = [{f["comentario_autor"]: "Revisor", f["comentario_fecha"]: "2026-12-08 16:02",
              f["comentario_texto"]: "La constancia está vencida"}]
     assert decidir("Rechazado", "La constancia está vencida", hilo)[f["version_motivo_rechazo"]] == "La constancia está vencida"
-    assert patch.call_args[0][2][f["comentarios"]] == hilo, "El comentario del cliente no llegó al contratista"
+    assert patch.call_args[0][2][f["comentarios"]] == [
+        {**hilo[0], f["comentario_cliente_id"]: CLIENTE}], "Llega y dice de qué cliente es, para no mostrárselo a otro"
     doc["answers"][f["versiones"]] = [{f["version_numero"]: 1, f["version_motivo_rechazo"]: "viejo"}]
     assert f["version_motivo_rechazo"] not in decidir("Aprobado")
 

@@ -188,6 +188,37 @@ def test_un_cliente_no_se_entera_de_los_otros(yo):
     """Ni con quién más se compartió ni qué decidieron."""
     f = yo.ctr_f["documentos_de_cumplimiento"]
     a = con_documento(yo, INE_NORTE, {NORTE: "aprobado", SUR: "rechazado"})
+    a[f["versiones"]][0].update({f["version_estatus"]: "rechazado", f["version_motivo_rechazo"]: "No se lee"})
+    a[f["comentarios"]] = [{f["comentario_texto"]: "mío"}, {f["comentario_texto"]: "del sur", f["comentario_cliente_id"]: SUR}]
+    a[f["contratos"]] = [{f["contratos_id"]: "con-" + SUR}, {f["contratos_id"]: "con-" + NORTE}]
     llega = yo._eqv_answers_para(f"rel-{NORTE}")(a)
-    assert SUR not in str(llega)
+    assert not [x for x in (SUR, "No se lee", "rechazado", "del sur") if x in str(llega)]
+    assert "con-" + NORTE in str(llega) and "mío" in str(llega)
     assert len(a[f["aprobaciones"]]) == 2, "Lo mío no cambia"
+
+
+@pytest.mark.unit
+@pytest.mark.target("update_compartido_documento")
+def test_lo_que_se_deja_de_compartir_a_mano_no_regresa_solo(yo, mocker):
+    """El contratista se lo quitó al norte; ni un contrato nuevo ni el mapeo se lo devuelven."""
+    mocker.patch.object(yo, "get_documento")
+    mocker.patch.object(yo, "_doc_clientes", return_value={NORTE: NORTE, SUR: SUR})
+    con_documento(yo, INE_NORTE, {NORTE: "pendiente"})
+    yo.update_compartido_documento("doc0", [])
+    assert yo._eqv_compartir_relacion(f"rel-{NORTE}") == []
+    yo.save_equivalencias(f"rel-{NORTE}", [{"requerimiento_id": INE_NORTE, "mio_id": INE_MIO}])
+    assert decisiones(yo) == {}
+    yo.update_compartido_documento("doc0", [NORTE])
+    assert decisiones(yo) == {NORTE: "pendiente"}
+
+
+@pytest.mark.unit
+@pytest.mark.target("save_equivalencias")
+def test_no_se_juntan_dos_requerimientos_de_otro_cliente(yo):
+    """Lo elegido para el sur dejaría un solo documento cubriendo dos cosas que el norte pide aparte."""
+    fcu = yo.ctr_f["cumplimiento_de_requerimientos"]
+    yo.formas[CUMPLIMIENTO].append({"_id": "x", "answers": {
+        fcu["relacion_id"]: f"rel-{NORTE}", fcu["requerimiento_id"]: INE_SUR, fcu["requerimiento"]: "Licencia",
+        fcu["sujeto_tipo"]: "persona", fcu["periodo_clave"]: "unico"}})
+    with pytest.raises(Exception, match="mismo requerimiento"):
+        yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}])

@@ -236,6 +236,7 @@ def test_los_documentos_van_de_diez_en_diez(cuenta, mocker):
     """El que ya no existe aquí se omite y el que rechazan no cuenta."""
     cuenta.DOCUMENTOS_FORM = 1
     mocker.patch.object(cuenta, "_ctr_get", side_effect=lambda form, rid: None if rid == "d3" else {"answers": {"x": rid}})
+    mocker.patch.object(cuenta, "_eqv_answers_para", return_value=lambda a: a)  # test_unit_equivalencias.py
     llamar = mocker.patch.object(cuenta, "sync_llamar", side_effect=lambda con, op, p: {
         "lote": {x["documento_id"]: {"error": "no"} if x["documento_id"] == "d0" else {} for x in p["lote"]}})
     assert cuenta._sync_documentos_en_lote(CON, [f"d{n}" for n in range(12)], ["b1"]) == 11
