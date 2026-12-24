@@ -354,3 +354,15 @@ def test_un_cliente_no_encuentra_por_el_requerimiento_de_otro(yo):
     yo.ctr_empresa_activa_id.return_value = SUR
     assert yo.list_documentos(search=INE_NORTE)["total"] == yo.list_documentos(requerimiento_id=INE_NORTE)["total"] == 0
     assert yo.list_documentos(requerimiento_id=INE_SUR)["total"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_sellar_comentarios")
+def test_un_hilo_viejo_que_nadie_veia_se_queda_con_el_dueno(yo):
+    """Pudo escribirlo un cliente al que ya se le había quitado."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    con_documento(yo, INE_NORTE)[f["comentarios"]] = [{f["comentario_texto"]: "de alguien"}]
+    yo.sync_compartir_relacion(f"rel-{NORTE}")
+    a = yo.formas[DOCUMENTOS][0]
+    assert decisiones(yo) == {NORTE: "pendiente"}
+    assert "de alguien" not in str(yo.doc_out(a, NORTE)) and "de alguien" in str(yo.doc_out(a, YO))
