@@ -43,7 +43,7 @@ def yo(accesos_no_api, mocker):
         CUMPLIMIENTO: [pide(NORTE, INE_NORTE, "INE vigente"), pide(SUR, INE_SUR, "Identificación INE"),
                        pide(SUR, AVISO_SUR, "Aviso mensual", "2026-12")],
         DOCUMENTOS: [],
-        CONTRATOS: [{"_id": f"con-{c}", "answers": {fc["relacion_id"]: f"rel-{c}",
+        CONTRATOS: [{"_id": f"con-{c}", "answers": {fc["relacion_id"]: f"rel-{c}", fc["cliente_id"]: c, fc["contratista_id"]: YO,
                                                     fc["empleados"]: [{fc["empleado_id"]: "ana"}]}} for c in (NORTE, SUR)],
     }
 
@@ -64,6 +64,10 @@ def yo(accesos_no_api, mocker):
     mocker.patch.object(acc, "ctr_empresa_activa_id", return_value=YO)
     mocker.patch.object(acc, "_doc_recalcular")
     mocker.patch.object(acc, "sync_conexion", return_value={"_id": "con"})
+    # La cola corre en el momento; si un paso falla, queda para repetirlo.
+    mocker.patch.object(acc, "sync_yo", return_value=acc)
+    mocker.patch.object(acc, "_sync_en_fondo", side_effect=lambda *pasos: [
+        acc._sync_seguro(fn, *args, **kw) for fn, args, kw in pasos])
     acc.mandar = mocker.patch.object(acc, "sync_mandar_documentos")
     mocker.patch.object(acc, "_eqv_catalogo", return_value={
         INE_MIO: {"id": INE_MIO, "nombre": "INE", "codigo": "INE", "nivel": "Persona", "periodicidad": "Única"}})
@@ -172,14 +176,14 @@ def test_se_sugiere_por_nombre_lo_que_se_puede_cubrir(yo):
 
 
 @pytest.mark.unit
-@pytest.mark.target("_eqv_compartir_relacion")
+@pytest.mark.target("sync_compartir_relacion")
 def test_lo_que_ya_tenia_se_comparte_cuando_el_cliente_lo_pide(yo):
     """Llega un contrato nuevo o se liga a Ana: no hay que volver a subirlo."""
     con_documento(yo, INE_SUR)
-    assert yo._eqv_compartir_relacion(f"rel-{NORTE}") == []
-    assert yo._eqv_compartir_relacion(f"rel-{SUR}") == ["doc0"]
+    assert yo.sync_compartir_relacion(f"rel-{NORTE}") == []
+    assert yo.sync_compartir_relacion(f"rel-{SUR}") == ["doc0"]
     assert decisiones(yo) == {SUR: "pendiente"}
-    assert yo._eqv_compartir_relacion(f"rel-{SUR}") == [], "La segunda vez no hay nada que mandar"
+    assert yo.sync_compartir_relacion(f"rel-{SUR}") == [], "La segunda vez no hay nada que mandar"
 
 
 @pytest.mark.unit
@@ -205,7 +209,7 @@ def test_lo_que_se_deja_de_compartir_a_mano_no_regresa_solo(yo, mocker):
     mocker.patch.object(yo, "_doc_clientes", return_value={NORTE: NORTE, SUR: SUR})
     con_documento(yo, INE_NORTE, {NORTE: "pendiente"})
     yo.update_compartido_documento("doc0", [])
-    assert yo._eqv_compartir_relacion(f"rel-{NORTE}") == []
+    assert yo.sync_compartir_relacion(f"rel-{NORTE}") == []
     yo.save_equivalencias(f"rel-{NORTE}", [{"requerimiento_id": INE_NORTE, "mio_id": INE_MIO}])
     assert decisiones(yo) == {}
     yo.update_compartido_documento("doc0", [NORTE])
@@ -222,3 +226,104 @@ def test_no_se_juntan_dos_requerimientos_de_otro_cliente(yo):
         fcu["sujeto_tipo"]: "persona", fcu["periodo_clave"]: "unico"}})
     with pytest.raises(Exception, match="mismo requerimiento"):
         yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}])
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento")
+def test_un_mensual_se_comparte_al_subirlo(yo, mocker):
+    """El periodo se ponía después de ver quién lo pide y no se compartía con nadie."""
+    from lkf_addons.accesos.contratistas_documentos import DocumentosMixin
+
+    f, subido = yo.ctr_f["documentos_de_cumplimiento"], {}
+    yo._eqv_catalogo.return_value["aviso-mio"] = {
+        "id": "aviso-mio", "nombre": "Aviso", "codigo": "", "nivel": "Persona", "periodicidad": "Mensual"}
+    yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": AVISO_SUR, "mio_id": "aviso-mio"}])
+    yo.formas[yo.Employee.EMPLEADOS] = [{"_id": "ana", "answers": {yo.ctr_f["empleados"]["empresa_id"]: YO}}]
+    mocker.patch.object(yo, "_ctr_empresa_ref", return_value={"razon_social": "Yo"})
+    mocker.patch.object(yo, "_doc_siguiente_folio", return_value="D-1")
+    mocker.patch.object(yo, "_ctr_autor", return_value="yo")
+    mocker.patch.object(yo, "_doc_nombre_requerimiento", return_value="Aviso")
+    mocker.patch.object(yo, "get_documento")
+    mocker.patch.object(yo, "_ctr_post", side_effect=lambda form, a, accion: subido.update(a) or "nuevo")
+    DocumentosMixin.upload_documento(yo, {
+        "nombre": "Aviso", "archivo": {"name": "a.pdf", "file_url": "https://x/a.pdf"}, "requerimiento_id": "aviso-mio",
+        "dueno": {"tipo": "Persona", "empleado_id": "ana"}, "periodo": {"clave": "2026-12"}})
+    assert [x[f["compartido_con_id"]] for x in subido[f["compartido_con"]]] == [SUR]
+    assert yo._eqv_answers_para(f"rel-{SUR}")(subido)[f["requerimiento_id"]] == AVISO_SUR
+
+
+@pytest.mark.unit
+@pytest.mark.target("save_equivalencias")
+def test_un_mapeo_en_cadena_se_puede_volver_a_guardar(yo):
+    """La pantalla manda la lista completa: lo ya guardado salía como inexistente."""
+    norte = [{"requerimiento_id": INE_NORTE, "mio_id": INE_SUR}]
+    yo.save_equivalencias(f"rel-{NORTE}", norte)
+    yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_MIO}])
+    items = yo.save_equivalencias(f"rel-{NORTE}", norte)["items"]
+    assert [x["mio"] for x in items] == [{"id": INE_MIO, "nombre": "INE"}]
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_compartir_relacion")
+def test_si_falla_a_la_mitad_el_resto_se_toma_al_repetir(yo):
+    """LinkaForm respondió 502 en el segundo documento."""
+    for _ in range(2):
+        con_documento(yo, INE_NORTE, {NORTE: "aprobado"})
+    guardar, veces = yo._ctr_patch.side_effect, []
+
+    def falla_en_doc1(form, rid, answers, accion):
+        if rid == "doc1" and not veces:
+            veces.append(rid)
+            raise Exception("502")
+        return guardar(form, rid, answers, accion)
+
+    yo._ctr_patch.side_effect = falla_en_doc1
+    yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}])
+    yo.sync_compartir_relacion(f"rel-{SUR}")
+    assert [c.args[0] for c in yo.mandar.call_args_list] == [{f"rel-{SUR}": ["doc0"]}, {f"rel-{SUR}": ["doc1"]}]
+    assert decisiones(yo, 1) == {NORTE: "aprobado", SUR: "pendiente"}
+
+
+@pytest.mark.unit
+@pytest.mark.target("_eqv_answers_para")
+def test_si_el_cliente_deja_de_pedirlo_conserva_su_requerimiento(yo):
+    """Se canceló el contrato: un comentario nuevo le cambiaba el requerimiento y perdía la aprobación."""
+    con_documento(yo, INE_NORTE, {NORTE: "aprobado"})
+    yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}])
+    yo.formas[CUMPLIMIENTO] = [r for r in yo.formas[CUMPLIMIENTO] if r["_id"] != INE_SUR + "unico"]
+    assert yo.sync_compartir_relacion(f"rel-{SUR}") == []
+    assert requerimiento_que_recibe(yo, SUR) == INE_SUR
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_out")
+def test_un_cliente_de_mi_misma_cuenta_tampoco_ve_a_los_otros(yo):
+    """Lee el mismo registro, sin pasar por la sincronización."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    a = con_documento(yo, INE_NORTE, {NORTE: "rechazado", SUR: "pendiente"})
+    a[f["aprobaciones"]][0][f["aprobacion_motivo"]] = "No se lee"
+    a[f["versiones"]][0].update({f["version_estatus"]: "rechazado", f["version_motivo_rechazo"]: "No se lee"})
+    assert not [x for x in (NORTE, "No se lee", "Rechazado") if x in str(yo.doc_out({"_id": "d", "answers": a}, SUR))]
+    assert "No se lee" in str(yo.doc_out({"_id": "d", "answers": a}, NORTE))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_sellar_comentarios")
+def test_los_comentarios_viejos_no_le_llegan_a_un_cliente_nuevo(yo):
+    """No dicen quién los escribió: se quedan con el cliente que ya los veía."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    con_documento(yo, INE_NORTE, {NORTE: "aprobado"})[f["comentarios"]] = [{f["comentario_texto"]: "del norte"}]
+    yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}])
+    a = yo.formas[DOCUMENTOS][0]["answers"]
+    assert "del norte" not in str(yo._eqv_answers_para(f"rel-{SUR}")(a))
+    assert "del norte" in str(yo._eqv_answers_para(f"rel-{NORTE}")(a))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_decision_documento")
+def test_no_se_acepta_una_decision_de_otro_requerimiento(yo):
+    """El cliente aprobó mientras el contratista cambiaba el mapeo."""
+    con_documento(yo, INE_NORTE, {NORTE: "pendiente"})
+    with pytest.raises(Exception, match="otro requerimiento"):
+        yo._sync_in_decision_documento(yo, f"rel-{NORTE}", {"documento_id": "doc0", "version": 1, "requerimiento": INE_SUR})
+    assert decisiones(yo) == {NORTE: "pendiente"}

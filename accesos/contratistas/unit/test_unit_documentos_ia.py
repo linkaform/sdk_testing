@@ -786,7 +786,7 @@ def test_el_contratista_no_ve_que_la_ia_lo_dejo_pendiente(accesos_no_api):
     """La nota, el revisor y la fecha de un Pendiente son solo para el cliente que decide."""
     acc = accesos_no_api
     f = acc.ctr_f["documentos_de_cumplimiento"]
-    rec = {"_id": "d1", "answers": {f["aprobaciones"]: [{
+    rec = {"_id": "d1", "answers": {f["dueno_empresa_id"]: "ctr1", f["aprobaciones"]: [{
         f["aprobacion_cliente_id"]: "cli1", f["aprobacion_decision"]: "pendiente", f["aprobacion_motivo"]: "dudas",
         f["aprobacion_revisor"]: "IA (60 %)", f["aprobacion_fecha"]: "2026-06-15 10:00:00"}]}}
 
