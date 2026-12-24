@@ -44,6 +44,7 @@ def cuenta(accesos_no_api, mocker):
     mocker.patch.object(acc, "ctr_empresa_propia", return_value={"_id": CONTRATISTA, "answers": {}})
     mocker.patch.object(acc, "get_umbral_ia", return_value={"umbral": None})
     mocker.patch.object(acc, "_doc_recalcular")
+    acc.fondo = mocker.patch.object(acc, "_sync_en_fondo")  # sin esto se anota en la cola real de la cuenta
 
     def guardar(_form, _id, answers, *_):
         c.guardado = answers
@@ -187,3 +188,29 @@ def test_no_entra_la_decision_de_una_version_anterior(cuenta):
         decidir(cuenta, version=1, valor="Aprobado")
     assert "versión anterior" in mensaje(exc)
     assert cuenta.guardado is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_documento")
+def test_quien_manda_un_documento_no_espera_el_recalculo(cuenta):
+    """Con 14 contratos tardaba más de un minuto y detenía lo que iba para otros clientes."""
+    recibir(cuenta, documento(cuenta))
+    cuenta.acc.fondo.assert_called_once_with((cuenta.acc.sync_recalcular, (CONTRATISTA, CLIENTE), {}))
+    cuenta.acc._doc_recalcular.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_decidido")
+def test_aprobar_manda_la_decision_y_luego_recalcula(cuenta, mocker):
+    """El recálculo pasaba de 60 s: salía error y la decisión llegaba tarde."""
+    acc = cuenta.acc
+    mocker.patch.object(acc, "_ctr_find", return_value=[{"_id": REL}])
+    conexion = mocker.patch.object(acc, "sync_conexion", return_value={"_id": "con"})
+    acc._doc_decidido(DOC, CONTRATISTA, CLIENTE)
+    acc.fondo.assert_called_once_with((acc.sync_decision_documento, (DOC,), {}),
+                                      (acc.sync_recalcular, (CONTRATISTA, CLIENTE), {}))
+    acc._doc_recalcular.assert_not_called()
+    # En la misma cuenta no hay a quién avisar y es rápido: se recalcula ahí mismo.
+    conexion.return_value = None
+    acc._doc_decidido(DOC, CONTRATISTA, CLIENTE)
+    acc._doc_recalcular.assert_called_once_with(CONTRATISTA, {CLIENTE})

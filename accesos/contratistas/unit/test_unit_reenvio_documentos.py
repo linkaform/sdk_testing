@@ -287,7 +287,7 @@ def test_la_segunda_corrida_ya_no_manda_nada(cuenta, mocker):
     remoto = mocker.Mock()
     mocker.patch.object(cuenta, "sync_yo_remoto", return_value=remoto)
     mocker.patch.object(cuenta, "_sync_puede_escribir", return_value=None)
-    mocker.patch.object(cuenta, "_doc_recalcular")
+    mocker.patch.object(cuenta, "_sync_en_fondo")
     mocker.patch.object(cuenta, "get_umbral_ia", return_value={"umbral": None})
     cuenta._sync_in_documento(cuenta, REL, {"documento_id": D1, "answers": mio["answers"]})
     quedo = remoto.upsert.call_args.args[2]
