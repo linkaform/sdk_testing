@@ -177,6 +177,8 @@ def test_un_cliente_caido_no_deja_sin_documento_a_los_demas(cuenta, mocker):
 
     cuenta.DOCUMENTOS_FORM = 1
     mocker.patch.object(cuenta, "_ctr_get", return_value={"answers": {}})
+    mocker.patch.object(cuenta, "_eqv_answers_para", return_value=lambda a: a or {})  # test_unit_equivalencias.py
+    mocker.patch.object(cuenta, "_sync_relacion_de")
     mocker.patch.object(cuenta, "_sync_conexiones_doc", return_value=[("con1", "cli1"), ("con2", "cli2")])
     llamar = mocker.patch.object(cuenta, "sync_llamar", side_effect=[SyncError("caída", red=True), {}])
     with pytest.raises(SyncError):

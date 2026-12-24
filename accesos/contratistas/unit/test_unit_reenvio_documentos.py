@@ -74,6 +74,7 @@ def cuenta(accesos_no_api, mocker):
         (r for r in (acc.docs if form == 1 else filas[form]) if r["_id"] == rid), None))
     mocker.patch.object(acc, "sync_conexion", return_value=con)
     mocker.patch.object(acc, "ctr_empresa_propia", return_value={"_id": CTR})
+    mocker.patch.object(acc, "_eqv_answers_para", return_value=lambda a: a or {})  # test_unit_equivalencias.py
     acc.con = con
     return acc
 
