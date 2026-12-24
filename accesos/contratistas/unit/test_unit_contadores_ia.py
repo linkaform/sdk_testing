@@ -51,6 +51,8 @@ def test_lo_decidido_antes_de_la_marca_sale_de_la_aprobacion(cliente, mocker):
     assert contar(cliente, mocker, [(None, None)], "rechazado", "Ana", "2026-12-22 10:00:00") == {"2026-12": (0, 1)}
     # La IA dudó: nadie lo ha decidido.
     assert contar(cliente, mocker, [(None, None)], "pendiente", "IA (60 %)", "2026-12-22 10:00:00") == {}
+    # Constancia de una sesión: nace aceptada sin que nadie la revise.
+    assert contar(cliente, mocker, [(None, None)], "aprobado", "Sesión", "2026-12-22 10:00:00") == {}
 
 
 @pytest.mark.unit
