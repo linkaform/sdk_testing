@@ -106,6 +106,16 @@ def test_la_version_aprobada_deja_de_contar_cuando_vence(accesos_no_api, mocker)
 
 @pytest.mark.unit
 @pytest.mark.target("_cum_estado")
+def test_reemplazar_un_documento_vencido_no_revive_uno_mas_viejo(accesos_no_api, mocker):
+    """Si falla, el contratista entra a la caseta subiendo cualquier archivo encima del vencido."""
+    acc = accesos_no_api
+    viejo = uno(acc, "aprobado")
+    assert fila(acc, mocker, uno(acc, "pendiente", previa=1, vence="2026-06-14"), viejo)[0] == "Por revisar"
+    assert fila(acc, mocker, uno(acc, "rechazado", previa=1, vence="2026-06-14"), viejo)[0] == "Rechazado"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cum_estado")
 def test_lo_de_un_anio_anterior_se_juzga_al_cierre_de_ese_anio(accesos_no_api, mocker):
     """Igual que con lo aprobado: que venza después no deja pendiente lo ya cumplido."""
     acc = accesos_no_api
@@ -116,7 +126,7 @@ def test_lo_de_un_anio_anterior_se_juzga_al_cierre_de_ese_anio(accesos_no_api, m
 # ------------------------------------------------- qué se guarda
 
 
-def reemplazar(acc, mocker, doc):
+def reemplazar(acc, mocker, doc, **extra):
     """La aprobación de CLIENTE después de subir una versión nueva de `doc`."""
     f = acc.ctr_f["documentos_de_cumplimiento"]
     doc["answers"].update({f["dueno_empresa_id"]: CONTRATISTA, f["versiones"]: [{}, {}]})
@@ -126,7 +136,7 @@ def reemplazar(acc, mocker, doc):
                           ("_sync_en_fondo", None), ("get_umbral_ia", {"umbral": None})):
         mocker.patch.object(acc, nombre, return_value=valor)
     patch = mocker.patch.object(acc, "_ctr_patch")
-    acc.upload_documento({"archivo": {"name": "v3.pdf", "file_url": "https://x/v3.pdf"}, "reemplaza_id": "doc"})
+    acc.upload_documento({"archivo": {"name": "v3.pdf", "file_url": "https://x/v3.pdf"}, "reemplaza_id": "doc", **extra})
     return previa_de(acc, patch.call_args[0][2])
 
 
@@ -152,6 +162,15 @@ def test_al_reemplazar_otra_vez_se_conserva_la_ultima_aprobada(accesos_no_api, m
     acc = accesos_no_api
     assert reemplazar(acc, mocker, uno(acc, "rechazado", "2030-01-01", previa=1, vence="2026-12-31")) == (
         "pendiente", 1, "2026-12-31")
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento", "_doc_cambio_destino")
+def test_ponerle_periodo_al_reemplazar_no_arrastra_lo_aprobado(accesos_no_api, mocker):
+    """Se aprobó sin periodo: no cubre el mes que diga el contratista."""
+    acc = accesos_no_api
+    mes = {"clave": "2026-05", "inicio": "2026-05-01", "fin": "2026-05-31"}
+    assert reemplazar(acc, mocker, uno(acc, "aprobado"), periodo=mes) == ("pendiente", None, None)
 
 
 def revisar(acc, mocker, decision):
@@ -256,6 +275,38 @@ def test_si_cambia_de_requerimiento_lo_aprobado_ya_no_cuenta(cuenta):  # noqa: F
     cuenta.doc = documento_sync(cuenta, "Aprobado", versiones=1, requerimiento_id="ine")
     recibir(cuenta, documento_sync(cuenta, "Aprobado", versiones=2, requerimiento_id="licencia"))
     assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Pendiente"), None, None)
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_documento", "_doc_cambio_destino")
+def test_lo_aprobado_no_pasa_a_otro_periodo(cuenta):  # noqa: F811
+    """Con versión nueva o con la misma: se aprobó mayo, no junio."""
+    cuenta.doc = documento_sync(cuenta, "Aprobado", versiones=1, periodo_clave="2026-05")
+    for versiones in (1, 2):
+        recibir(cuenta, documento_sync(cuenta, "Aprobado", versiones=versiones, periodo_clave="2026-06"))
+        assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Pendiente"), None, None)
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_documento", "_doc_cambio_destino")
+def test_lo_aprobado_no_pasa_a_otro_empleado(cuenta):  # noqa: F811
+    """Si falla, una persona entra a la caseta con el documento de otra."""
+    persona = {"dueno_tipo": opt("Persona")}
+    cuenta.doc = documento_sync(cuenta, "Aprobado", versiones=1, dueno_empleado_id="juan", **persona)
+    recibir(cuenta, documento_sync(cuenta, "Aprobado", versiones=2, dueno_empleado_id="luis", **persona))
+    assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Pendiente"), None, None)
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_documento")
+def test_la_otra_cuenta_no_borra_un_documento_con_una_version_aprobada(cuenta):  # noqa: F811
+    """El cliente se quedaría sin lo que aprobó y el contrato bajaría."""
+    f = cuenta.f
+    cuenta.doc = documento_sync(cuenta, "Pendiente", versiones=2)
+    cuenta.doc[f["aprobaciones"]][0][f["aprobacion_previa_version"]] = 1
+    with pytest.raises(Exception) as exc:
+        cuenta.acc._sync_in_documento(cuenta.acc, REL, {"documento_id": DOC, "borrar": True})
+    assert "no se puede borrar" in mensaje(exc)
 
 
 @pytest.mark.unit
