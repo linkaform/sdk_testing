@@ -172,7 +172,7 @@ def test_la_sync_se_rinde_tras_tres_reintentos(accesos_no_api, mocker):
     fn = fallas(*[SyncError("caída", status=503) for _ in range(10)])
 
     out = accesos_no_api._sync_seguro(fn, "d1", reintentos=True)
-    assert out == {"error": "caída"}
+    assert out == {"error": "caída", "pasajero": True}
     assert fn.llamadas == 4
     assert [c.args[0] for c in dormir.call_args_list] == [5, 30, 120]
 

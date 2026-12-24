@@ -293,3 +293,30 @@ def test_ligar_al_empleado_a_tres_contratos_le_pide_un_solo_ine(accesos_no_api, 
     assert sorted(fl["contrato"]["id"] for fl in filas) == ["c-a1", "c-a2", "c-a3"]
     resultados = [acc._cum_estado(fl, CLIENTE, cache) for fl in filas]
     assert {(estado, doc and doc["_id"]) for estado, doc in resultados} == {("Cumplido", "ine-a")}
+
+
+@pytest.mark.unit
+@pytest.mark.target("recalcular_contrato")
+def test_el_recalculo_no_quita_a_quien_ligaron_mientras_calculaba(accesos_no_api, mocker):
+    """
+    Calcular toma segundos y al guardar se reemplaza el contrato completo. Si
+    se guarda con lo leído al inicio, la persona ligada en ese rato desaparece.
+    """
+    acc = accesos_no_api
+    fc = acc.ctr_f["contratos_de_servicio"]
+    ana, beto = {fc["empleado_id"]: "ana"}, {fc["empleado_id"]: "beto"}
+    base = {fc["folio"]: "C-0099", fc["cliente_id"]: CLIENTE, fc["cumplimiento_pct"]: 100}
+    acc.CUMPLIMIENTO_FORM = 1
+    lecturas = [{"_id": "c1", "answers": {**base, fc["empleados"]: [ana]}},
+                {"_id": "c1", "answers": {**base, fc["empleados"]: [ana, beto]}}]
+    mocker.patch.object(acc, "_ctr_get", side_effect=lecturas)
+    mocker.patch.object(acc, "_ctr_find", return_value=[])
+    mocker.patch.object(acc, "sync_es_espejo", return_value=False)
+    mocker.patch.object(acc, "_cum_con_anteriores", return_value=[])
+    mocker.patch.object(acc, "_cum_sincronizar", return_value={})
+    mocker.patch.object(acc, "ctr_calcular_estatus", return_value="Activo")
+    mocker.patch.object(acc, "_ctr_evento")
+    mocker.patch.object(acc, "sync_cumplimiento_seguro")
+    patch = mocker.patch.object(acc, "_ctr_patch")
+    acc.recalcular_contrato("c1")
+    assert patch.call_args.args[2][fc["empleados"]] == [ana, beto]
