@@ -142,6 +142,8 @@ def test_una_llave_que_el_contratista_cambio_deja_de_servir_al_dia(caseta):
 
     robada = {"llave": llave_publica("apikey-robada"), "leida": AHORA - 25 * HORA}
     caseta.guardadas["con1"] = robada
+    motivos(caseta, generado(0, llave="apikey-robada"))  # la renueva aparte, sin frenar la fila
+    caseta.__dict__["_qr_pedidos"]["con1"]["hilo"].join(5)
     assert "no es válido" in motivos(caseta, generado(0, llave="apikey-robada"))[0]
 
 
@@ -154,6 +156,42 @@ def test_con_la_cuenta_del_contratista_caida_vale_la_llave_guardada(caseta):
     caseta.guardadas["con1"] = {"llave": llave_publica(SUYA), "leida": AHORA - 25 * HORA}
     caseta.sync_llamar.side_effect = Exception("no respondió")
     assert motivos(caseta, generado(0)) == []
+
+
+@pytest.mark.unit
+@pytest.mark.target("_qr_pedir_llave")
+def test_si_la_otra_cuenta_se_cuelga_la_caseta_no_espera(caseta, mocker):
+    """Una llamada puede tardar minutos y Sanic corta a los 60 s. No se vuelve
+    a llamar por cada lectura, y la llave se guarda cuando por fin llega."""
+    import threading
+
+    contesta = threading.Event()
+    buena = caseta.sync_llamar.return_value
+    caseta.sync_llamar.side_effect = lambda *a: contesta.wait(5) and buena
+    mocker.patch("lkf_addons.accesos.contratistas_qr.ESPERA_LLAVE", 0.05)
+    for _ in range(2):
+        assert "No se pudo comprobar" in motivos(caseta, generado(0))[0]
+    assert caseta.sync_llamar.call_count == 1
+    contesta.set()
+    caseta.__dict__["_qr_pedidos"]["con1"]["hilo"].join(5)
+    assert motivos(caseta, generado(0)) == []
+
+
+@pytest.mark.unit
+@pytest.mark.target("_qr_conexion_de")
+def test_la_llave_que_vale_depende_de_quien_es_el_empleado(accesos_no_api, mocker):
+    """Del contratista conectado, la suya; sin relación o empleado propio, la de esta cuenta."""
+    acc = accesos_no_api
+    duena = {"answers": {acc.ctr_f["empleados"]["empresa_id"]: "contratista"}}
+    mocker.patch.object(acc, "ctr_empresa_propia", return_value={"_id": "yo"})
+    empleado = mocker.patch.object(acc, "_acc_empleado", return_value=duena)
+    relacion = mocker.patch.object(acc, "_ctr_find", return_value={"_id": "rel"})
+    mocker.patch.object(acc, "sync_conexion", side_effect=lambda rel, rol, estados: (rel, rol, estados))
+    assert acc._qr_conexion_de(EMP) == ("rel", "Cliente", ("Aceptada", "Suspendida"))
+    relacion.return_value = None
+    assert acc._qr_conexion_de(EMP) is None
+    empleado.return_value = {"answers": {acc.ctr_f["empleados"]["empresa_id"]: "yo"}}
+    assert acc._qr_conexion_de(EMP) is None
 
 
 @pytest.mark.unit
