@@ -32,6 +32,7 @@ def caseta(accesos_no_api, mocker):
     acc.guardadas = {}
     acc.__dict__["_qr_cr_llaves"] = mocker.Mock(
         find_one=lambda q: acc.guardadas.get(q["_id"]),
+        delete_one=lambda q: acc.guardadas.pop(q["_id"], None),
         replace_one=lambda q, d, upsert: acc.guardadas.update({q["_id"]: d}))
     mocker.patch.object(acc, "get_list_last_user_move", return_value=[])
     mocker.patch.object(acc, "_acc_empleado", return_value={"answers": {}})
@@ -156,6 +157,30 @@ def test_con_la_cuenta_del_contratista_caida_vale_la_llave_guardada(caseta):
     caseta.guardadas["con1"] = {"llave": llave_publica(SUYA), "leida": AHORA - 25 * HORA}
     caseta.sync_llamar.side_effect = Exception("no respondió")
     assert motivos(caseta, generado(0)) == []
+
+
+@pytest.mark.unit
+@pytest.mark.target("_qr_guardar_llave")
+def test_si_el_contratista_quita_el_acceso_su_llave_deja_de_valer(caseta):
+    """Los días de gracia son para una cuenta que no responde, no para una que nos rechaza."""
+    from lkf_addons.accesos.contratistas_qr import llave_publica
+    from lkf_addons.accesos.contratistas_sync import SyncError
+
+    caseta.guardadas["con1"] = {"llave": llave_publica(SUYA), "leida": AHORA - 25 * HORA}
+    caseta.sync_llamar.side_effect = SyncError("no dejó entrar", status=401)
+    motivos(caseta, generado(0))
+    caseta.__dict__["_qr_pedidos"]["con1"]["hilo"].join(5)
+    assert "No se pudo comprobar" in motivos(caseta, generado(0))[0]
+
+
+@pytest.mark.unit
+@pytest.mark.target("llave_publica")
+def test_sin_apikey_no_se_firma():
+    """Con una llave conocida cualquiera podría generar QR."""
+    from lkf_addons.accesos.contratistas_qr import llave_publica
+
+    with pytest.raises(ValueError):
+        llave_publica("")
 
 
 @pytest.mark.unit
