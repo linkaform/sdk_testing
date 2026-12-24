@@ -289,10 +289,17 @@ def test_la_vigencia_se_guarda_en_la_empresa_propia(accesos_no_api, mocker):
     activa = mocker.patch.object(acc, "ctr_empresa_activa_id", return_value="e1")
     mocker.patch.object(acc, "LKFException", side_effect=lambda e: (_ for _ in ()).throw(Exception(e["msg"])))
     patch = mocker.patch.object(acc, "_ctr_patch")
+    acc.CONEXIONES_FORM = 2
+    mocker.patch.object(acc, "_ctr_find", return_value=[{"_id": "con1"}, {"_id": "con2"}])
+    llave = mocker.patch.object(acc, "_qr_pedir_llave")
     assert acc.get_vigencia_qr() == {"horas": 8}
     acc.set_vigencia_qr("24")
     assert patch.call_args.args[2] == {"otro": 1, campo: 24}
+    # Las llaves se piden al prenderla: si no, falla el primer QR que lea la caseta.
+    assert [c.args[0]["_id"] for c in llave.call_args_list] == ["con1", "con2"]
+    llave.reset_mock()
     acc.set_vigencia_qr("")
+    llave.assert_not_called()
     assert patch.call_args.args[2] == {"otro": 1}
     patch.reset_mock()
     for malo in (0, 721, "ocho"):

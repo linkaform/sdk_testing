@@ -279,3 +279,19 @@ def test_un_registro_ocupado_se_reintenta_en_segundos(accesos_no_api, mocker):
                   Exception(f"No se pudo actualizar el contrato: {OCUPADO} 6b04")):
         fn = fallas(error)
         assert accesos_no_api._sync_seguro(fn, "d1", reintentos=True) == "listo" and fn.llamadas == 2
+
+
+@pytest.mark.unit
+@pytest.mark.target("SyncRemoto.upsert")
+def test_guardar_un_registro_ocupado_tambien_se_reintenta(mocker):
+    """El documento que llega de otra cuenta se guarda con SyncRemoto, que no repetía el texto de LinkaForm."""
+    from lkf_addons.accesos.contratistas_sync import OCUPADO, SyncError, SyncRemoto, _reintentable
+
+    remoto = SyncRemoto.__new__(SyncRemoto)
+    remoto.account_id, remoto.api = 10, mocker.Mock()
+    mocker.patch.object(remoto, "_metadata", return_value={})
+    for texto, espera in ((f"{OCUPADO} 6b2c", True), ("campo inválido", False)):
+        remoto.api.patch_record.return_value = {"status_code": 400, "json": {"error": texto}}
+        with pytest.raises(SyncError) as e:
+            remoto.reemplazar(1, "d1", {})
+        assert _reintentable(e.value) is espera

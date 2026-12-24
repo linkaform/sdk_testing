@@ -275,8 +275,26 @@ def test_el_recalculo_deja_pasar_otros_envios_entre_contratos(cuenta, mocker):
     fondo = mocker.patch.object(cuenta, "_sync_en_fondo")
     cuenta.sync_recalcular("ctr1", "cli1")
     assert [c.args for c in fondo.call_args_list] == [
-        ((cuenta.sync_recalcular_contrato, ("c1",), {}),), ((cuenta.sync_recalcular_contrato, ("c2",), {}),),
-        ((cuenta.sync_recalcular_relacion, ("r1",), {}),)]
+        ((cuenta.sync_recalcular_contrato, ("c1",), {}),), ((cuenta.sync_recalcular_contrato, ("c2",), {}),)]
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_recalcular_contrato")
+def test_el_recalculo_de_un_contrato_pide_el_de_su_relacion_y_se_repite_si_no_se_mando(cuenta, mocker):
+    """El % de la relación cuenta las filas ya recalculadas; si el contratista no respondió, no se da por hecho."""
+    yo = mocker.patch.object(cuenta, "sync_yo").return_value
+    campo = cuenta.ctr_f["contratos_de_servicio"]["relacion_id"]
+    mocker.patch.object(cuenta, "_ctr_get", return_value={"_id": "c1", "answers": {campo: "r1"}})
+    fondo = mocker.patch.object(cuenta, "_sync_en_fondo")
+    for sync in ({"filas": 3}, None, {"error": "lo rechazó"}):
+        yo.recalcular_contrato.return_value = {"sync": sync}
+        cuenta.sync_recalcular_contrato("c1")
+        assert fondo.call_args.args == ((cuenta.sync_recalcular_relacion, ("r1",), {}),)
+    fondo.reset_mock()
+    yo.recalcular_contrato.return_value = {"sync": {"error": "no respondió", "pasajero": True}}
+    with pytest.raises(RuntimeError, match="no respondió"):
+        cuenta.sync_recalcular_contrato("c1")
+    fondo.assert_called_once()
 
 
 # ------------------------------------------------------------------- sesión
