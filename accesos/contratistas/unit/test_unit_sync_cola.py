@@ -29,7 +29,7 @@ class Coleccion:
 
     def _este(self, q):
         d = self.docs.get(q["_id"])
-        return d if d and all(d.get(k) == v for k, v in q.items()) else None
+        return d if d and all(d[k] <= v["$lte"] if isinstance(v, dict) else d.get(k) == v for k, v in q.items()) else None
 
     def find_one(self, q):
         d = self._este(q)
@@ -76,6 +76,15 @@ def caida(*_):
     from lkf_addons.accesos.contratistas_sync import SyncError
 
     raise SyncError("no respondió", red=True)
+
+
+def contesta(error):
+    """La otra cuenta responde 400 con ese error."""
+    def fn(*_):
+        from lkf_addons.accesos.contratistas_sync import SyncError
+
+        raise SyncError("rechazó", {"error": error}, status=400)
+    return fn
 
 
 def en_fondo(acc, mocker, *pasos):
@@ -128,12 +137,51 @@ def test_un_reinicio_a_medias_no_pierde_el_envio(cuenta, mocker):
 @pytest.mark.target("_sync_en_fondo")
 def test_lo_que_la_otra_cuenta_rechaza_no_se_repite(cuenta, mocker):
     """Un rechazo no cambia por insistir."""
-    def rechazo(*_):
-        raise Exception("no está compartido")
-
-    fn = paso(cuenta, "sync_documento", rechazo)
+    fn = paso(cuenta, "sync_documento", contesta({"exception": {"msg": ["no está compartido"], "status_code": 403}}))
     en_fondo(cuenta, mocker, (cuenta.sync_documento, ("d1",), {}))
     assert len(fn.llamadas) == 1 and cuenta._cola().docs == {}
+
+
+@pytest.mark.unit
+@pytest.mark.target("_es_rechazo", "_cola_correr")
+def test_si_alla_sanic_esta_apagado_el_envio_se_queda(cuenta, mocker):
+    """
+    El runner contesta 400 aunque lo que falló sea su Sanic (reinicio de un
+    deploy). Si se toma como rechazo, el cambio se pierde.
+    """
+    def mongo(*_):
+        raise RuntimeError("cambio de primario")
+
+    for falla in (contesta("Connection refused"), contesta({"exception": {"status_code": 500}}), mongo):
+        paso(cuenta, "sync_documento", falla)
+        en_fondo(cuenta, mocker, (cuenta.sync_documento, ("d1",), {}))
+        assert cuenta._cola().docs["sync_documento:d1"]["intentos"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cola_correr")
+def test_otro_worker_no_repite_lo_que_acaba_de_fallar(cuenta):
+    """Cuatro workers con la misma lista tenían la fila ocupada media hora."""
+    fn = paso(cuenta, "sync_documento", caida)
+    clave = cuenta._cola_anotar(cuenta.sync_documento, ("d1",), {})
+    assert cuenta._cola_correr(clave, si_toca=True) is True
+    assert cuenta._cola_correr(clave, si_toca=True) is False
+    assert len(fn.llamadas) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_documento")
+def test_un_cliente_caido_no_deja_sin_documento_a_los_demas(cuenta, mocker):
+    """El que respondió lo recibe y el envío se queda para el otro."""
+    from lkf_addons.accesos.contratistas_sync import SyncError
+
+    cuenta.DOCUMENTOS_FORM = 1
+    mocker.patch.object(cuenta, "_ctr_get", return_value={"answers": {}})
+    mocker.patch.object(cuenta, "_sync_conexiones_doc", return_value=[("con1", "cli1"), ("con2", "cli2")])
+    llamar = mocker.patch.object(cuenta, "sync_llamar", side_effect=[SyncError("caída", red=True), {}])
+    with pytest.raises(SyncError):
+        cuenta.sync_documento("d1")
+    assert [c.args[0] for c in llamar.call_args_list] == ["con1", "con2"]
 
 
 @pytest.mark.unit
@@ -151,11 +199,11 @@ def test_un_cambio_que_llega_mientras_se_manda_no_se_borra(cuenta, mocker):
 
 @pytest.mark.unit
 @pytest.mark.target("_cola_correr")
-def test_despues_de_una_semana_se_descarta(cuenta):
+def test_despues_de_un_mes_se_descarta(cuenta):
     """Una cuenta que ya no existe no se intenta para siempre."""
     paso(cuenta, "sync_documento", caida)
     clave = cuenta._cola_anotar(cuenta.sync_documento, ("d1",), {})
-    cuenta._cola().docs[clave]["creado"] -= timedelta(days=8)
+    cuenta._cola().docs[clave]["creado"] -= timedelta(days=31)
     cuenta._cola_correr(clave)
     assert cuenta._cola().docs == {}
 
