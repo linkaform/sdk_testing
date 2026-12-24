@@ -43,6 +43,7 @@ def yo(accesos_no_api, mocker):
         CUMPLIMIENTO: [pide(NORTE, INE_NORTE, "INE vigente"), pide(SUR, INE_SUR, "Identificación INE"),
                        pide(SUR, AVISO_SUR, "Aviso mensual", "2026-12")],
         DOCUMENTOS: [],
+        acc.REQUERIMIENTOS_FORM: [{"_id": INE_MIO, "answers": {}}],
         CONTRATOS: [{"_id": f"con-{c}", "answers": {fc["relacion_id"]: f"rel-{c}", fc["cliente_id"]: c, fc["contratista_id"]: YO,
                                                     fc["empleados"]: [{fc["empleado_id"]: "ana"}]}} for c in (NORTE, SUR)],
     }
@@ -145,6 +146,8 @@ def test_al_quitar_la_equivalencia_no_queda_aprobado(yo):
         x[f["aprobacion_decision"]] = "aprobado"
     yo.save_equivalencias(f"rel-{SUR}", [])
     assert decisiones(yo) == {NORTE: "aprobado", SUR: "pendiente"}
+    assert INE_NORTE not in str(yo.doc_out(yo.formas[DOCUMENTOS][0], SUR)), "Es el requerimiento de otro cliente"
+    assert yo.sync_compartir_relacion(f"rel-{SUR}") == [], "La segunda vez no hay nada que mandar"
 
 
 @pytest.mark.unit
@@ -265,9 +268,9 @@ def test_un_mapeo_en_cadena_se_puede_volver_a_guardar(yo):
 
 @pytest.mark.unit
 @pytest.mark.target("sync_compartir_relacion")
-def test_si_falla_a_la_mitad_el_resto_se_toma_al_repetir(yo):
-    """LinkaForm respondió 502 en el segundo documento."""
-    for _ in range(2):
+def test_un_documento_que_falla_no_detiene_a_los_demas(yo):
+    """LinkaForm respondió 502 en el segundo; se manda al repetir."""
+    for _ in range(3):
         con_documento(yo, INE_NORTE, {NORTE: "aprobado"})
     guardar, veces = yo._ctr_patch.side_effect, []
 
@@ -280,7 +283,7 @@ def test_si_falla_a_la_mitad_el_resto_se_toma_al_repetir(yo):
     yo._ctr_patch.side_effect = falla_en_doc1
     yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}])
     yo.sync_compartir_relacion(f"rel-{SUR}")
-    assert [c.args[0] for c in yo.mandar.call_args_list] == [{f"rel-{SUR}": ["doc0"]}, {f"rel-{SUR}": ["doc1"]}]
+    assert [c.args[0] for c in yo.mandar.call_args_list] == [{f"rel-{SUR}": ["doc0", "doc2"]}, {f"rel-{SUR}": ["doc1"]}]
     assert decisiones(yo, 1) == {NORTE: "aprobado", SUR: "pendiente"}
 
 
@@ -366,3 +369,47 @@ def test_un_hilo_viejo_que_nadie_veia_se_queda_con_el_dueno(yo):
     a = yo.formas[DOCUMENTOS][0]
     assert decisiones(yo) == {NORTE: "pendiente"}
     assert "de alguien" not in str(yo.doc_out(a, NORTE)) and "de alguien" in str(yo.doc_out(a, YO))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cum_compartir_nuevas")
+def test_lo_asignado_a_la_relacion_se_comparte_si_ya_lo_tengo(yo, mocker):
+    """Un cliente de la misma cuenta asigna un requerimiento sin contrato de por medio."""
+    fcu = yo.ctr_f["cumplimiento_de_requerimientos"]
+    yo.sync_conexion.return_value = None
+    con_documento(yo, "licencia")
+    mocker.patch.object(yo, "_cum_filas_relacion", return_value=[])
+
+    def nueva_fila(*_a):
+        yo.formas[CUMPLIMIENTO].append({"_id": "n", "answers": {
+            fcu["relacion_id"]: f"rel-{NORTE}", fcu["requerimiento_id"]: "licencia", fcu["requerimiento"]: "Licencia",
+            fcu["sujeto_tipo"]: "persona", fcu["periodo_clave"]: "unico"}})
+        return {"creadas": 1, "estados": []}
+
+    mocker.patch.object(yo, "_cum_sincronizar", side_effect=nueva_fila)
+    yo.recalcular_relacion(f"rel-{NORTE}", solo_filas=True)
+    assert decisiones(yo) == {NORTE: "pendiente"}
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_in_decision_documento")
+def test_al_cliente_se_le_contesta_solo_su_estatus(yo):
+    """El sur ya lo rechazó; al norte se le contestaba Rechazado."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    con_documento(yo, INE_NORTE, {NORTE: "pendiente", SUR: "rechazado"})
+    res = yo._sync_in_decision_documento(yo, f"rel-{NORTE}", {
+        "documento_id": "doc0", "version": 1, "aprobacion": {f["aprobacion_decision"]: "aprobado"}})
+    assert res["estatus"] == "Aceptado"
+
+
+@pytest.mark.unit
+@pytest.mark.target("list_documentos_empleado")
+def test_un_cliente_no_ve_en_el_empleado_lo_que_no_se_le_compartio(yo):
+    """Antes casi todo se compartía con todos; ahora lo normal es que no."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    con_documento(yo, None)[f["archivo"]] = [{"file_name": "privado.pdf", "file_url": "https://x/privado.pdf"}]
+    yo.formas[yo.Employee.EMPLEADOS] = [{"_id": "ana", "answers": {yo.ctr_f["empleados"]["empresa_id"]: YO}}]
+    yo.ctr_empresa_activa_id.return_value = NORTE
+    assert "privado.pdf" not in str(yo.list_documentos_empleado("ana"))
+    yo.ctr_empresa_activa_id.return_value = YO
+    assert "privado.pdf" in str(yo.list_documentos_empleado("ana"))
