@@ -264,3 +264,34 @@ def test_el_filtro_perfil_trae_contratista_si_ya_entro_alguno(accesos_no_api, mo
 def test_el_filtro_perfil_no_repite_contratista(accesos_no_api, mocker):
     """Ya venía en los perfiles de la cuenta."""
     assert veces_que_sale_contratista(accesos_no_api, mocker, ["Visita", "Contratista"], 501, True) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_seguro")
+def test_un_registro_ocupado_se_reintenta_en_segundos(accesos_no_api, mocker):
+    """Dos clientes decidieron el mismo documento a la vez: la segunda decisión tardaba 10 min."""
+    from lkf_addons.accesos.contratistas_sync import OCUPADO, SyncError
+
+    mocker.patch(f"{SYNC}.time")
+    alla = fallas(SyncError("rechazó", status=400), ok="no llega")
+    assert accesos_no_api._sync_seguro(alla, "d1", reintentos=True)["error"] and alla.llamadas == 1
+    for error in (SyncError(f"La cuenta 10 rechazó decision_documento: {OCUPADO} 6b2c", status=400),
+                  Exception(f"No se pudo actualizar el contrato: {OCUPADO} 6b04")):
+        fn = fallas(error)
+        assert accesos_no_api._sync_seguro(fn, "d1", reintentos=True) == "listo" and fn.llamadas == 2
+
+
+@pytest.mark.unit
+@pytest.mark.target("SyncRemoto.upsert")
+def test_guardar_un_registro_ocupado_tambien_se_reintenta(mocker):
+    """El documento que llega de otra cuenta se guarda con SyncRemoto, que no repetía el texto de LinkaForm."""
+    from lkf_addons.accesos.contratistas_sync import OCUPADO, SyncError, SyncRemoto, _reintentable
+
+    remoto = SyncRemoto.__new__(SyncRemoto)
+    remoto.account_id, remoto.api = 10, mocker.Mock()
+    mocker.patch.object(remoto, "_metadata", return_value={})
+    for texto, espera in ((f"{OCUPADO} 6b2c", True), ("campo inválido", False)):
+        remoto.api.patch_record.return_value = {"status_code": 400, "json": {"error": texto}}
+        with pytest.raises(SyncError) as e:
+            remoto.reemplazar(1, "d1", {})
+        assert _reintentable(e.value) is espera
