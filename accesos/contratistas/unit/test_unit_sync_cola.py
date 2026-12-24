@@ -267,6 +267,18 @@ def test_un_lote_se_guarda_y_se_recalcula_una_vez(cuenta, mocker):
     directo.assert_not_called()
 
 
+@pytest.mark.unit
+@pytest.mark.target("sync_recalcular", "sync_recalcular_contrato")
+def test_el_recalculo_deja_pasar_otros_envios_entre_contratos(cuenta, mocker):
+    """Con un solo paso para todos los contratos, la siguiente decisión esperaba minutos."""
+    mocker.patch.object(cuenta, "_ctr_find", side_effect=[[{"_id": "r1"}], [{"_id": "c1"}, {"_id": "c2"}]])
+    fondo = mocker.patch.object(cuenta, "_sync_en_fondo")
+    cuenta.sync_recalcular("ctr1", "cli1")
+    assert [c.args for c in fondo.call_args_list] == [
+        ((cuenta.sync_recalcular_contrato, ("c1",), {}),), ((cuenta.sync_recalcular_contrato, ("c2",), {}),),
+        ((cuenta.sync_recalcular_relacion, ("r1",), {}),)]
+
+
 # ------------------------------------------------------------------- sesión
 
 @pytest.mark.unit

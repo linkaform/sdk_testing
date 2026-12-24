@@ -44,6 +44,7 @@ def cuenta(accesos_no_api, mocker):
     mocker.patch.object(acc, "ctr_empresa_propia", return_value={"_id": CONTRATISTA, "answers": {}})
     mocker.patch.object(acc, "get_umbral_ia", return_value={"umbral": None})
     mocker.patch.object(acc, "_doc_recalcular")
+    acc.fondo = mocker.patch.object(acc, "_sync_en_fondo")  # sin esto se anota en la cola real de la cuenta
 
     def guardar(_form, _id, answers, *_):
         c.guardado = answers
@@ -191,11 +192,10 @@ def test_no_entra_la_decision_de_una_version_anterior(cuenta):
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_documento")
-def test_quien_manda_un_documento_no_espera_el_recalculo(cuenta, mocker):
+def test_quien_manda_un_documento_no_espera_el_recalculo(cuenta):
     """Con 14 contratos tardaba más de un minuto y detenía lo que iba para otros clientes."""
-    fondo = mocker.patch.object(cuenta.acc, "_sync_en_fondo")
     recibir(cuenta, documento(cuenta))
-    fondo.assert_called_once_with((cuenta.acc.sync_recalcular, (CONTRATISTA, CLIENTE), {}))
+    cuenta.acc.fondo.assert_called_once_with((cuenta.acc.sync_recalcular, (CONTRATISTA, CLIENTE), {}))
     cuenta.acc._doc_recalcular.assert_not_called()
 
 
@@ -204,12 +204,11 @@ def test_quien_manda_un_documento_no_espera_el_recalculo(cuenta, mocker):
 def test_aprobar_manda_la_decision_y_luego_recalcula(cuenta, mocker):
     """El recálculo pasaba de 60 s: salía error y la decisión llegaba tarde."""
     acc = cuenta.acc
-    fondo = mocker.patch.object(acc, "_sync_en_fondo")
     mocker.patch.object(acc, "_ctr_find", return_value=[{"_id": REL}])
     conexion = mocker.patch.object(acc, "sync_conexion", return_value={"_id": "con"})
     acc._doc_decidido(DOC, CONTRATISTA, CLIENTE)
-    fondo.assert_called_once_with((acc.sync_decision_documento, (DOC,), {}),
-                                  (acc.sync_recalcular, (CONTRATISTA, CLIENTE), {}))
+    acc.fondo.assert_called_once_with((acc.sync_decision_documento, (DOC,), {}),
+                                      (acc.sync_recalcular, (CONTRATISTA, CLIENTE), {}))
     acc._doc_recalcular.assert_not_called()
     # En la misma cuenta no hay a quién avisar y es rápido: se recalcula ahí mismo.
     conexion.return_value = None

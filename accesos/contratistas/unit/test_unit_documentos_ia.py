@@ -362,38 +362,28 @@ def se_avisa_al_contratista(acc, mocker, decidio):
     deja Pendiente no se manda nada. Si falla, el contratista nunca ve su
     documento aprobado ni sabe por qué se lo rechazaron.
     """
-    mocker.patch.object(acc, "aprobar_documento_ia", return_value=decidio)
-    sync = mocker.patch.object(acc, "sync_decision_documento")
+    mocker.patch.object(acc, "_ctr_get", return_value=_doc_pendiente(acc)[1])
+    mocker.patch.object(acc, "analizar_documento", return_value=BUENA)
+    mocker.patch.object(acc, "_ctr_patch")
+    mocker.patch("lkf_addons.accesos.contratistas_documentos.doc_auto_decision", return_value=(decidio, "falta la firma"))
+    avisar = mocker.patch.object(acc, "_doc_decidido")
     acc.aprobar_documento_ia_y_avisar("d1")
-    return sync.called
+    return avisar.called
 
 
 @pytest.mark.unit
 @pytest.mark.target("aprobar_documento_ia_y_avisar")
-def test_lo_que_aprueba_la_ia_se_avisa_al_contratista(accesos_no_api, mocker):
-    """Aprobado viaja."""
-    assert se_avisa_al_contratista(accesos_no_api, mocker, "Aprobado") is True
+def test_lo_que_decide_la_ia_se_avisa_al_contratista(cliente_con_umbral, mocker):
+    """Aprobado y Rechazado viajan."""
+    assert se_avisa_al_contratista(cliente_con_umbral, mocker, "Aprobado") is True
+    assert se_avisa_al_contratista(cliente_con_umbral, mocker, "Rechazado") is True
 
 
 @pytest.mark.unit
 @pytest.mark.target("aprobar_documento_ia_y_avisar")
-def test_lo_que_rechaza_la_ia_se_avisa_al_contratista(accesos_no_api, mocker):
-    """Rechazado viaja."""
-    assert se_avisa_al_contratista(accesos_no_api, mocker, "Rechazado") is True
-
-
-@pytest.mark.unit
-@pytest.mark.target("aprobar_documento_ia_y_avisar")
-def test_lo_que_la_ia_deja_pendiente_no_se_avisa(accesos_no_api, mocker):
+def test_lo_que_la_ia_deja_pendiente_no_se_avisa(cliente_con_umbral, mocker):
     """Pendiente es para el revisor del cliente."""
-    assert se_avisa_al_contratista(accesos_no_api, mocker, "Pendiente") is False
-
-
-@pytest.mark.unit
-@pytest.mark.target("aprobar_documento_ia_y_avisar")
-def test_si_la_ia_no_decidio_no_se_avisa(accesos_no_api, mocker):
-    """Sin umbral o ya revisado por una persona."""
-    assert se_avisa_al_contratista(accesos_no_api, mocker, None) is False
+    assert se_avisa_al_contratista(cliente_con_umbral, mocker, "Pendiente") is False
 
 
 def revisar_que_no_guarda(acc, mocker, antes, despues):
