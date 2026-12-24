@@ -160,3 +160,23 @@ def test_el_cliente_contesta_al_recibir_el_personal(cuenta, mocker):
     pide = {"contrato_id": CONTRATO, "empleados": [], "personas": []}
     assert "documentos" not in cuenta._sync_in_personal(cuenta, REL, pide)
     assert cuenta._sync_in_personal(cuenta, REL, {**pide, "documentos": [D1, D2]})["documentos"] == {D1: 1}
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_personal_a_cliente")
+def test_si_el_cliente_acepta_lotes_van_juntos(cuenta, mocker):
+    """Uno por uno tardaba de 20 a 35 segundos cada documento."""
+    lote = mocker.patch.object(cuenta, "_sync_documentos_en_lote")
+    assert mandados(cuenta, mocker, {"documentos": {}, "lote": True}) == []
+    lote.assert_called_once_with(cuenta.con, [D1, D2])
+
+
+@pytest.mark.unit
+@pytest.mark.target("sync_personal_a_cliente")
+def test_no_se_insiste_con_documentos_de_un_activo_que_ya_no_piden(cuenta, mocker):
+    """El cliente quitó ese tipo de activo: rechazaba sus documentos en cada cambio."""
+    f = cuenta.ctr_f["documentos_de_cumplimiento"]
+    cuenta.docs[0]["answers"][f["dueno_equipo_id"]] = "act1"
+    assert mandados(cuenta, mocker, {"documentos": {}, "activos": []}) == [D2]
+    cuenta.sync_documento.reset_mock()
+    assert mandados(cuenta, mocker, {"documentos": {}, "activos": ["act1"]}) == [D1, D2]

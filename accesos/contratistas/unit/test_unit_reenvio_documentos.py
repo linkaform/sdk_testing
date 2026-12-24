@@ -88,7 +88,7 @@ def comparar(acc, mocker, *tiene, borrados=(), borrados_alla=()):
     res = acc._sync_in_cuadrar_documentos(acc, REL, {"documentos": list(tiene), "borrados": list(borrados_alla)})
     if not hilo.called:
         return res, [], []
-    _, enviar, borrar = hilo.call_args.kwargs["args"]
+    _, enviar, borrar, _lote = hilo.call_args.kwargs["args"]
     return res, enviar, borrar
 
 
@@ -311,7 +311,7 @@ def test_el_cliente_regresa_solo_las_decisiones_que_le_piden(cuenta, mocker):
 
     primera, segunda = (c.args for c in llamar.call_args_list)
     assert primera[1:] == ("cuadrar_documentos", {"documentos": [
-        alla(cuenta, D1, 2, "Aprobado", "hoy", ["hola"]), alla(cuenta, D2)], "borrados": []})
+        alla(cuenta, D1, 2, "Aprobado", "hoy", ["hola"]), alla(cuenta, D2)], "borrados": [], "lote": True})
     assert segunda[1] == "decision_documento" and segunda[2]["documento_id"] == D1
     assert res == {"enviando": 3, "borrando": 0, "sin_contrato": 8, "sin_tocar": [], "decisiones": 1, "errores": []}
 
