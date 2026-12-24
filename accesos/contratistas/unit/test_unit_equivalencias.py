@@ -48,7 +48,7 @@ def yo(accesos_no_api, mocker):
     }
 
     def buscar(form, match=None, one=False, **_k):
-        simples = {k[len("answers."):]: v for k, v in (match or {}).items() if not isinstance(v, dict)}
+        simples = {k[len("answers."):]: v for k, v in (match or {}).items() if not isinstance(v, (dict, list))}
         filas = [copy.deepcopy(r) for r in acc.formas[form]
                  if all(r["answers"].get(k) == v for k, v in simples.items())]
         return (filas[0] if filas else None) if one else filas
@@ -327,3 +327,30 @@ def test_no_se_acepta_una_decision_de_otro_requerimiento(yo):
     with pytest.raises(Exception, match="otro requerimiento"):
         yo._sync_in_decision_documento(yo, f"rel-{NORTE}", {"documento_id": "doc0", "version": 1, "requerimiento": INE_SUR})
     assert decisiones(yo) == {NORTE: "pendiente"}
+
+
+@pytest.mark.unit
+@pytest.mark.target("update_compartido_documento", "_doc_vista_cliente")
+def test_al_cambiar_de_cliente_el_nuevo_no_ve_lo_del_anterior(yo, mocker):
+    """Se le quita al norte y después se comparte con el sur: ya no hay nadie con quien compararlo."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    mocker.patch.object(yo, "get_documento")
+    mocker.patch.object(yo, "_doc_clientes", return_value={NORTE: NORTE, SUR: SUR})
+    a = con_documento(yo, INE_NORTE, {NORTE: "rechazado"})
+    a[f["comentarios"]] = [{f["comentario_texto"]: "del norte"}]
+    a[f["versiones"]][0][f["version_motivo_rechazo"]] = "No se lee"
+    yo.update_compartido_documento("doc0", [])
+    yo.update_compartido_documento("doc0", [SUR])
+    sale = str(yo.doc_out(yo.formas[DOCUMENTOS][0], SUR))
+    assert "del norte" not in sale and "No se lee" not in sale
+
+
+@pytest.mark.unit
+@pytest.mark.target("list_documentos")
+def test_un_cliente_no_encuentra_por_el_requerimiento_de_otro(yo):
+    """Buscarlo le confirmaría qué pide el otro cliente."""
+    con_documento(yo, INE_NORTE, {NORTE: "pendiente"})
+    yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}])
+    yo.ctr_empresa_activa_id.return_value = SUR
+    assert yo.list_documentos(search=INE_NORTE)["total"] == yo.list_documentos(requerimiento_id=INE_NORTE)["total"] == 0
+    assert yo.list_documentos(requerimiento_id=INE_SUR)["total"] == 1
