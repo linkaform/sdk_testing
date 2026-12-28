@@ -53,19 +53,47 @@ def test_list_bitacora_paginacion_coherente(acceso_obj, pase_dentro):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("limit, offset", [
-    (0, 0),
-    (POR_PAGINA, -1),
-    ("5", "0"),
-], ids=["limit_cero", "offset_negativo", "valores_texto"])
-def test_list_bitacora_paginacion_invalida_responde_error_controlado(acceso_obj, limit, offset):
+def test_list_bitacora_limit_cero_responde_error_controlado(acceso_obj):
     """
-    TB-052: limit/offset inválidos deben responder un error de validación del
+    TB-052 (limit en 0): debe responder un error de validación del sistema
+    (status_code 400), no una excepción interna de Mongo o de Python.
+    El front siempre manda valores válidos; esto protege llamadas directas.
+    """
+    with pytest.raises(Exception) as exc_info:
+        acceso_obj.get_list_bitacora(location=LOCATION, area=AREA, limit=0, offset=0)
+
+    error = exc_info.value
+    assert type(error) is Exception and '"status_code": 400' in str(error), (
+        f"Error no controlado ({type(error).__name__}): {error}"
+    )
+
+
+@pytest.mark.integration
+def test_list_bitacora_offset_negativo_responde_error_controlado(acceso_obj):
+    """
+    TB-052 (offset negativo): debe responder un error de validación del
     sistema (status_code 400), no una excepción interna de Mongo o de Python.
     El front siempre manda valores válidos; esto protege llamadas directas.
     """
     with pytest.raises(Exception) as exc_info:
-        acceso_obj.get_list_bitacora(location=LOCATION, area=AREA, limit=limit, offset=offset)
+        acceso_obj.get_list_bitacora(location=LOCATION, area=AREA, limit=POR_PAGINA, offset=-1)
+
+    error = exc_info.value
+    assert type(error) is Exception and '"status_code": 400' in str(error), (
+        f"Error no controlado ({type(error).__name__}): {error}"
+    )
+
+
+@pytest.mark.integration
+def test_list_bitacora_limit_y_offset_en_texto_responde_error_controlado(acceso_obj):
+    """
+    TB-052 (limit/offset como texto): debe responder un error de validación
+    del sistema (status_code 400), no una excepción interna de Mongo o de
+    Python. El front siempre manda valores válidos; esto protege llamadas
+    directas.
+    """
+    with pytest.raises(Exception) as exc_info:
+        acceso_obj.get_list_bitacora(location=LOCATION, area=AREA, limit="5", offset="0")
 
     error = exc_info.value
     assert type(error) is Exception and '"status_code": 400' in str(error), (

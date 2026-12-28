@@ -101,20 +101,31 @@ def test_do_out_en_otra_ubicacion_es_rechazada(acceso_obj, pase_dentro):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("location, area, mensaje", [
-    (None, AREA, "especificar una ubicacion"),
-    (LOCATION, None, "especificar el area"),
-])
-def test_do_out_sin_ubicacion_o_area_es_rechazada(acceso_obj, pase_dentro, location, area, mensaje):
+def test_do_out_sin_ubicacion_es_rechazada(acceso_obj, pase_dentro):
     """
-    TB-059: do_out sin ubicación o sin área debe responder error y no
-    tocar el registro; sin esos datos no se sabe por qué caseta salió.
+    TB-059 (caso 1): do_out sin ubicación debe responder error y no tocar
+    el registro; sin ese dato no se sabe por qué caseta salió.
     """
     folio, _ = pase_dentro
 
     with pytest.raises(Exception) as exc_info:
-        acceso_obj.do_out(folio, location, area)
-    assert mensaje in str(exc_info.value)
+        acceso_obj.do_out(folio, None, AREA)
+    assert "especificar una ubicacion" in str(exc_info.value)
+
+    assert ultima_visita(acceso_obj, folio)["status_visita"] == "entrada"
+
+
+@pytest.mark.integration
+def test_do_out_sin_area_es_rechazada(acceso_obj, pase_dentro):
+    """
+    TB-059 (caso 2): do_out sin área debe responder error y no tocar el
+    registro; sin ese dato no se sabe por qué caseta salió.
+    """
+    folio, _ = pase_dentro
+
+    with pytest.raises(Exception) as exc_info:
+        acceso_obj.do_out(folio, LOCATION, None)
+    assert "especificar el area" in str(exc_info.value)
 
     assert ultima_visita(acceso_obj, folio)["status_visita"] == "entrada"
 
