@@ -24,6 +24,7 @@ def test_lista_del_dia_de_la_app_solo_trae_camiones_de_ese_dia(patio_obj, camion
     la fecha de hoy. Debe traer el camión que llegó hoy y ningún camión de
     otro día. Si trae todo el histórico, el guardia ve en el patio camiones
     que ya no están.
+    Bug 2610-1513 corregido (addons 48a2d814).
     """
     hoy = datetime.now(pytz.timezone(patio_obj.user["timezone"])).strftime("%Y-%m-%d")
 
