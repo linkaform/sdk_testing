@@ -24,6 +24,7 @@ def test_guardar_materiales_sin_la_inspeccion_conserva_la_inspeccion_guardada(ac
     evidencia y comentario) no viene. El back reescribe la fila completa: si
     pone vacío lo que no llega, se borra la inspección del material.
     Ticket 2612-1933 (sale de 2612-1781, que se corrigió solo en el front).
+    Bug 2612-1933 corregido (Sanic 0d14b72, addons 55514153).
     """
     acc = accesos_no_api
     f = acc.bitacora_transportista_fields
