@@ -20,6 +20,7 @@ def test_borrar_un_material_conserva_la_evidencia_y_el_comentario_de_los_demas(a
     los que quedan; si deja fuera la evidencia y el comentario de la
     inspección, se borran de todos los demás materiales del camión.
     Ticket 2611-1666.
+    Bug 2611-1666 corregido (Sanic 611d14b, addons 120a434b).
     """
     acc = accesos_no_api
     f = acc.bitacora_transportista_fields
