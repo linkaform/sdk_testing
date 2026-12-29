@@ -183,6 +183,79 @@ def test_si_la_ia_aprueba_la_version_pierde_su_motivo_de_rechazo(cliente_con_umb
     assert f["version_motivo_rechazo"] not in patch.call_args[0][2][f["versiones"]][0]
 
 
+def decidir_acuse(acc, mocker, vence, vigencia=(30, "días"), emision="2026-06-10", **lectura):
+    """
+    Un acuse solo trae su emisión: el vencimiento lo calcula el sistema con la vigencia del
+    requerimiento. Se compara contra ese cálculo y no solo contra la emisión, porque con la
+    emisión buena y un vencimiento inventado la caseta dejaría entrar años. `vence` es lo
+    registrado y `vigencia` la del requerimiento en la cuenta del cliente.
+    """
+    f, rec = _doc_pendiente(acc)
+    fr = acc.ctr_f["requerimientos_de_cumplimiento"]
+    rec["answers"][f["vigencia_fin"]] = vence
+    n, unidad = vigencia
+    req = {"_id": REQ, "answers": {fr["vigencia_n"]: n, fr["vigencia_unidad"]: opt(unidad)}}
+    mocker.patch.object(acc, "REQUERIMIENTOS_FORM", 77, create=True)
+    mocker.patch.object(acc, "_ctr_get", side_effect=lambda form, _id: req if form == 77 else rec)
+    mocker.patch.object(acc, "analizar_documento", return_value={**BUENA, "campos": {"vigencia_inicio": emision}, **lectura})
+    mocker.patch.object(acc, "_doc_decidido")
+    mocker.patch.object(acc, "_ctr_patch")
+    return acc.aprobar_documento_ia("d1")
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia", "vence_por_emision")
+def test_la_ia_aprueba_un_acuse_que_vence_segun_su_emision(cliente_con_umbral, mocker):
+    """10 de junio + 30 días. Si falla, todos los acuses los revisa una persona."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "2026-07-10") == "Aprobado"
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia", "vence_por_emision")
+def test_queda_pendiente_un_acuse_con_un_vencimiento_inventado(cliente_con_umbral, mocker):
+    """La emisión es buena, el vencimiento no."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "2030-12-31") == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia", "vence_por_emision")
+def test_queda_pendiente_un_acuse_con_otra_fecha_de_emision(cliente_con_umbral, mocker):
+    """El contratista puso el 14 de junio y el archivo dice el 10."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "2026-07-14") == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia", "vence_por_emision")
+def test_queda_pendiente_un_acuse_si_el_requerimiento_no_tiene_vigencia(cliente_con_umbral, mocker):
+    """No hay con qué calcular cuándo vence."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "2026-07-10", vigencia=(None, "días")) == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia", "vence_por_emision")
+def test_queda_pendiente_un_acuse_si_no_se_lee_su_emision(cliente_con_umbral, mocker):
+    """El archivo no trae ninguna fecha."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "2026-07-10", emision=None) == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_no_se_calcula_si_el_archivo_trae_un_vencimiento_que_no_se_entendio(cliente_con_umbral, mocker):
+    """El calculado coincide, pero el archivo dice otra fecha."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "2026-07-10", trae_vencimiento=True) == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("vence_por_emision")
+def test_el_vencimiento_por_emision_en_meses_cae_al_fin_de_mes():
+    """31 de enero + 1 mes. Lo usan el acuse al subirse y la IA al revisarlo."""
+    from datetime import date
+
+    from lkf_addons.accesos.contratistas_documentos import vence_por_emision
+
+    assert vence_por_emision(date(2026, 1, 31), {"n": 1, "unidad": "meses"}) == "2026-02-28"
+
+
 @pytest.mark.unit
 @pytest.mark.target("doc_auto_decision")
 def test_la_ia_rechaza_un_vencido_aunque_se_capture_otra_vigencia():
