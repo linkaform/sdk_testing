@@ -19,6 +19,7 @@ from ..data.contratistas_data import (
     REQ_MENSUAL,
     REQ_VIGENCIA,
 )
+from .ayudas_documentos import REQ, con_requerimiento, lectura
 from .test_unit_cases import hoy_fijo
 
 pytestmark = pytest.mark.back("sanic")
@@ -115,7 +116,7 @@ def vigencia_de_la_version_nueva(acc, mocker, **extra):
     """
     f = acc.ctr_f["documentos_de_cumplimiento"]
     previo = {"_id": "doc", "answers": {
-        f["dueno_empresa_id"]: CONTRATISTA, f["vigencia_fin"]: "2026-11-30",
+        f["dueno_empresa_id"]: CONTRATISTA, f["vigencia_fin"]: "2026-11-30", f["requerimiento_id"]: REQ,
         f["versiones"]: [{}], f["compartido_con"]: [{f["compartido_con_id"]: CLIENTE}],
         f["aprobaciones"]: [{f["aprobacion_cliente_id"]: CLIENTE, f["aprobacion_decision"]: "aprobado"}],
     }}
@@ -149,6 +150,40 @@ def test_una_version_nueva_guarda_su_propia_vigencia(accesos_no_api, mocker):
 def test_una_version_nueva_sin_vigencia_no_hereda_la_anterior(accesos_no_api, mocker):
     """El front no manda vigencia: queda sin ella, no con la de la v1."""
     assert vigencia_de_la_version_nueva(accesos_no_api, mocker) is None
+
+
+def vence_al_subir(acc, mocker, vigencia=(30, "días"), **extra):
+    """Si queda sin vencimiento y una persona lo aprueba, la caseta lo cuenta para siempre."""
+    con_requerimiento(acc, mocker, vigencia)
+    return vigencia_de_la_version_nueva(acc, mocker, **extra)
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento", "_doc_poner_vencimiento")
+def test_al_subirlo_vence_segun_su_emision_y_el_requerimiento(accesos_no_api, mocker):
+    """10 de junio + 30 días. El front no manda vencimiento, solo la lectura."""
+    assert vence_al_subir(accesos_no_api, mocker, lectura_ia=lectura()) == "2026-07-10"
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento", "_doc_poner_vencimiento")
+def test_al_subirlo_se_respeta_el_vencimiento_capturado(accesos_no_api, mocker):
+    """El cálculo es solo para el que viene vacío."""
+    assert vence_al_subir(accesos_no_api, mocker, lectura_ia=lectura(), vigencia_fin="2026-08-01") == "2026-08-01"
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento", "_doc_poner_vencimiento")
+def test_al_subirlo_un_permanente_queda_sin_vencimiento(accesos_no_api, mocker):
+    """El requerimiento no pide vigencia."""
+    assert vence_al_subir(accesos_no_api, mocker, vigencia=None, lectura_ia=lectura()) is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento", "_doc_poner_vencimiento")
+def test_al_subirlo_no_se_calcula_si_el_archivo_trae_otro_vencimiento(accesos_no_api, mocker):
+    """El calculado taparía el del archivo."""
+    assert vence_al_subir(accesos_no_api, mocker, lectura_ia=lectura(trae_vencimiento=True)) is None
 
 
 @pytest.mark.unit

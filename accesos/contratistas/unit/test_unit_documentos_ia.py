@@ -27,7 +27,7 @@ pytestmark = pytest.mark.back("sanic")
 HOY = "2026-06-15"
 
 
-def decidir(umbral=70, capturada=BUENA["campos"]["vigencia_fin"], en_ceros=False, vence=False, **cambio):
+def decidir(umbral=70, capturada=BUENA["campos"]["vigencia_fin"], en_ceros=False, vence=False, calculada="", **cambio):
     """
     Pato (juntas 12-16 y 12-18): la IA aprueba sola y, si el documento no es
     el que se pide, rechaza y le dice al contratista por qué ("no viene la
@@ -45,7 +45,7 @@ def decidir(umbral=70, capturada=BUENA["campos"]["vigencia_fin"], en_ceros=False
     from lkf_addons.accesos.contratistas_documentos import doc_auto_decision
 
     return doc_auto_decision({**BUENA, **cambio}, umbral, HOY, capturada, requerimiento_id=REQ, propietario_id="emp1",
-                             en_ceros=en_ceros, vence=vence)
+                             en_ceros=en_ceros, vence=vence, calculada=calculada)
 
 
 @pytest.mark.unit
@@ -286,6 +286,20 @@ def test_la_ia_aprueba_sin_vencimiento_si_el_requerimiento_no_lo_pide(cliente_co
 def test_queda_pendiente_si_no_se_registro_un_vencimiento_que_no_se_entendio():
     """El archivo sí trae uno: no es un documento que no vence."""
     assert decidir(capturada="", campos={}, trae_vencimiento=True)[0] == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_no_se_rechaza_por_un_vencimiento_registrado_que_no_es_el_de_su_emision():
+    """El contratista registró mal el año; por la emisión sigue vigente. Lo ve una persona."""
+    assert decidir(capturada="2025-07-10", campos={"vigencia_inicio": "2026-06-10"}, calculada="2026-07-10")[0] == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_se_rechaza_si_ya_vencio_con_la_registrada_y_por_su_emision():
+    """Aunque no coincidan, con las dos está vencido."""
+    assert decidir(capturada="2025-07-10", campos={"vigencia_inicio": "2025-07-11"}, calculada="2025-08-10")[0] == "Rechazado"
 
 
 @pytest.mark.unit

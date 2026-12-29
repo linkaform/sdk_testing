@@ -8,9 +8,10 @@ mano (no están en test_unit_cases.py).
 """
 
 import pytest
+import simplejson
 
 from ..data.contratistas_data import CLIENTE, CONTRATISTA, OTRO_CLIENTE
-from .ayudas_documentos import DOC, REL, documento_sync, opt, recibir
+from .ayudas_documentos import DOC, REL, REQ, con_requerimiento, documento_sync, lectura, opt, recibir
 from .test_unit_cases import mensaje
 
 pytestmark = pytest.mark.back("sanic")
@@ -217,6 +218,92 @@ def test_alterar_un_rechazado_no_le_quita_el_rechazo(cuenta_sync):
 def test_la_version_nueva_de_un_rechazado_se_revisa_y_conserva_el_motivo(cuenta_sync):
     """El motivo sigue en el historial aunque también cambien el archivo rechazado."""
     assert rechazado_y_otro_archivo(cuenta_sync, "otro.pdf", "nuevo.pdf") == ("Pendiente", "Borroso")
+
+
+def solo_con_emision(c, versiones=1, **otros):
+    """Así llega: sin vencimiento, porque la vigencia del requerimiento solo se conoce aquí."""
+    return documento_sync(c, "Aprobado", versiones=versiones, requerimiento_id=REQ,
+                          lectura_ia=simplejson.dumps(lectura()), **otros)
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_poner_vencimiento")
+def test_al_recibirlo_vence_segun_el_requerimiento_del_cliente(cuenta_sync, mocker):
+    """10 de junio + 30 días. Sin esto, si una persona lo aprueba nunca vence."""
+    c = cuenta_sync
+    con_requerimiento(c.acc, mocker)
+    recibir(c, solo_con_emision(c))
+    assert c.guardado[c.f["vigencia_fin"]] == "2026-07-10"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_reenviar_uno_calculado_no_lo_regresa_a_pendiente(cuenta_sync, mocker):
+    """Vuelve a llegar vacío, y el cliente ya cambió la vigencia a 60 días: se queda lo que aprobó."""
+    c = cuenta_sync
+    con_requerimiento(c.acc, mocker, (60, "días"))
+    c.doc = solo_con_emision(c, vigencia_fin="2026-07-10")
+    recibir(c, solo_con_emision(c))
+    assert (decision(c)[0], c.guardado[c.f["vigencia_fin"]]) == ("Aprobado", "2026-07-10")
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_uno_ya_aprobado_sin_vencimiento_sigue_igual_al_reenviarlo(cuenta_sync, mocker):
+    """Los de antes no regresan a Pendiente por un comentario. Tampoco se agrega el campo vacío:
+    la IA lo toma como un cambio y descarta lo que estaba leyendo."""
+    c = cuenta_sync
+    con_requerimiento(c.acc, mocker)
+    c.doc = solo_con_emision(c)
+    c.doc.pop(c.f["vigencia_fin"], None)
+    llega = solo_con_emision(c)
+    llega.pop(c.f["vigencia_fin"], None)
+    recibir(c, llega)
+    assert decision(c)[0] == "Aprobado" and c.f["vigencia_fin"] not in c.guardado
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_la_version_nueva_vence_segun_su_propia_emision(cuenta_sync, mocker):
+    """No hereda el vencimiento de la anterior."""
+    c = cuenta_sync
+    con_requerimiento(c.acc, mocker)
+    c.doc = solo_con_emision(c, vigencia_fin="2026-01-31")
+    recibir(c, solo_con_emision(c, versiones=2))
+    assert (decision(c)[0], c.guardado[c.f["vigencia_fin"]]) == ("Pendiente", "2026-07-10")
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_con_otro_archivo_no_se_queda_el_vencimiento_del_anterior(cuenta_sync, mocker):
+    """El revisor aprobaría el archivo nuevo con la fecha del viejo."""
+    c = cuenta_sync
+    con_requerimiento(c.acc, mocker)
+    c.doc = solo_con_emision(c, vigencia_fin="2026-06-30", archivo=archivo("a.pdf"))
+    recibir(c, solo_con_emision(c, archivo=archivo("b.pdf")))
+    assert (decision(c)[0], c.guardado[c.f["vigencia_fin"]]) == ("Pendiente", "2026-07-10")
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_con_otro_requerimiento_se_vuelve_a_calcular(cuenta_sync, mocker):
+    """Cada requerimiento tiene su vigencia."""
+    c = cuenta_sync
+    con_requerimiento(c.acc, mocker)
+    c.doc = solo_con_emision(c, vigencia_fin="2026-12-31")
+    c.doc[c.f["requerimiento_id"]] = "otro"
+    recibir(c, solo_con_emision(c))
+    assert (decision(c)[0], c.guardado[c.f["vigencia_fin"]]) == ("Pendiente", "2026-07-10")
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_poner_vencimiento")
+def test_la_constancia_de_una_sesion_llega_sin_vencimiento(cuenta_sync, mocker):
+    """Su fecha es la del día de la sesión, no una emisión que leyó la IA."""
+    c = cuenta_sync
+    con_requerimiento(c.acc, mocker)
+    recibir(c, documento_sync(c, "Aprobado", requerimiento_id=REQ, origen=opt("Sesión"), vigencia_inicio="2026-06-10"))
+    assert not c.guardado.get(c.f["vigencia_fin"])
 
 
 AHORA = "2026-06-15 12:00:00"

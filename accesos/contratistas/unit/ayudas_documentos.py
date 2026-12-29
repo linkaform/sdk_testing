@@ -47,5 +47,19 @@ def documento_sync(c, decision="Aprobado", versiones=1, **otros):
         **{f[k]: v for k, v in otros.items()}}
 
 
+def con_requerimiento(acc, mocker, vigencia=(30, "días")):
+    """El requerimiento REQ de la cuenta, con esa vigencia (None = permanente)."""
+    f, leer = acc.ctr_f["requerimientos_de_cumplimiento"], acc._ctr_get
+    n, unidad = vigencia or (None, "días")
+    req = {"_id": REQ, "answers": {f["nombre"]: "Constancia", f["vigencia_n"]: n, f["vigencia_unidad"]: opt(unidad)}}
+    mocker.patch.object(acc, "REQUERIMIENTOS_FORM", 77, create=True)
+    mocker.patch.object(acc, "_ctr_get", side_effect=lambda form, i: (req if i == REQ else None) if form == 77 else leer(form, i))
+
+
+def lectura(emision="2026-06-10", **mas):
+    """Lo que leyó la IA de un archivo que solo trae su emisión."""
+    return {**BUENA, "campos": {"vigencia_inicio": emision}, **mas}
+
+
 def recibir(c, answers):
     return c.acc._sync_in_documento(c.acc, REL, {"documento_id": DOC, "answers": answers})
