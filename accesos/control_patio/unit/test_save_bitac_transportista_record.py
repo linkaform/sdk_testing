@@ -17,6 +17,8 @@ from ..data.control_patio_data import (
 pytestmark = pytest.mark.back("sanic")
 
 
+@pytest.mark.unit
+@pytest.mark.target("save_bitac_transportista_record")
 def test_analizar_con_ia_guarda_el_nombre_y_la_licencia_del_conductor(accesos_no_api, mocker):
     """
     TB-422: "Analizar con IA" del detalle manda el nombre y la licencia del
