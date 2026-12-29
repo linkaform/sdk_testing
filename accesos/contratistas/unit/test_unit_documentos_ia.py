@@ -246,6 +246,27 @@ def test_no_se_calcula_si_el_archivo_trae_un_vencimiento_que_no_se_entendio(clie
 
 
 @pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_queda_pendiente_si_no_se_registro_el_vencimiento_y_el_requerimiento_lo_pide(cliente_con_umbral, mocker):
+    """Vacío nunca vencería: bastaría con no capturarlo."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "") == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_la_ia_aprueba_sin_vencimiento_si_el_requerimiento_no_lo_pide(cliente_con_umbral, mocker):
+    """Hay documentos que no vencen."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "", vigencia=(None, "días")) == "Aprobado"
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_queda_pendiente_si_no_se_registro_un_vencimiento_que_no_se_entendio():
+    """El archivo sí trae uno: no es un documento que no vence."""
+    assert decidir(capturada="", campos={}, trae_vencimiento=True)[0] == "Pendiente"
+
+
+@pytest.mark.unit
 @pytest.mark.target("vence_por_emision")
 def test_el_vencimiento_por_emision_en_meses_cae_al_fin_de_mes():
     """31 de enero + 1 mes. Lo usan el acuse al subirse y la IA al revisarlo."""
