@@ -9,13 +9,13 @@ contratistas_contratos.py y contratistas_empresa.py.
 - Contratos: cada contrato trae `relacion_estatus` (filtro "Actividad del
   contratista") con una sola consulta a relaciones.
 - REPSE: `repse_out` regresa el folio de ingreso aparte del aviso de registro.
+
+Se corren a mano (no están en test_unit_cases.py).
 """
 
 import pytest
 
 pytestmark = pytest.mark.back("sanic")
-
-C10_TRIGGERS = ["list_sesiones", "_ctr_estatus_relaciones", "repse_out", "_reg_repse"]
 
 EMPLEADO_ID = "6900000000000000000000e9"
 REL_ACTIVA = "6900000000000000000000a1"
@@ -24,6 +24,7 @@ SESIONES_FORM, RELACIONES_FORM = 9101, 9102
 
 
 @pytest.mark.unit
+@pytest.mark.target("list_sesiones")
 def test_sesiones_del_empleado_se_filtran_en_la_consulta(accesos_no_api, mocker):
     """
     Con empleado_id la consulta a Mongo pide solo las sesiones donde está
@@ -44,6 +45,7 @@ def test_sesiones_del_empleado_se_filtran_en_la_consulta(accesos_no_api, mocker)
 
 
 @pytest.mark.unit
+@pytest.mark.target("_ctr_estatus_relaciones")
 def test_estatus_de_relaciones_en_una_sola_consulta(accesos_no_api, mocker):
     """
     El filtro "Actividad del contratista" usa el estatus de la relación de
@@ -71,6 +73,7 @@ def test_estatus_de_relaciones_en_una_sola_consulta(accesos_no_api, mocker):
 
 
 @pytest.mark.unit
+@pytest.mark.target("_reg_repse", "repse_out")
 def test_repse_guarda_y_regresa_el_folio_de_ingreso(accesos_no_api, mocker):
     """
     El folio de ingreso es un dato aparte del aviso de registro (folio): se

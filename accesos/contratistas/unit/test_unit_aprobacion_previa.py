@@ -12,10 +12,8 @@ corren a mano (no están en test_unit_cases.py). HOY es 2026-06-15.
 import pytest
 
 from ..data.contratistas_data import CLIENTE, CONTRATISTA, OTRO_CLIENTE
+from .ayudas_documentos import BUENA, DOC, REL, _doc_pendiente, documento_sync, opt, recibir
 from .test_unit_cases import documento, fila_empresa, hoy_fijo, mensaje
-from .test_unit_documentos_ia import BUENA, _doc_pendiente, cliente_con_umbral  # noqa: F401  cliente_con_umbral: fixture
-from .test_unit_sync_documentos import DOC, REL, cuenta, opt, recibir  # noqa: F401  cuenta: fixture
-from .test_unit_sync_documentos import documento as documento_sync
 
 pytestmark = pytest.mark.back("sanic")
 
@@ -231,7 +229,7 @@ def decide_la_ia(acc, mocker, lectura):
 
 @pytest.mark.unit
 @pytest.mark.target("aprobar_documento_ia")
-def test_si_la_ia_rechaza_la_version_nueva_se_conserva_la_aprobada(cliente_con_umbral, mocker):  # noqa: F811
+def test_si_la_ia_rechaza_la_version_nueva_se_conserva_la_aprobada(cliente_con_umbral, mocker):
     """El caso más común: un archivo equivocado que la IA rechaza sola."""
     ilegible = {**BUENA, "legible": False}
     assert decide_la_ia(cliente_con_umbral, mocker, ilegible) == (opt("Rechazado"), 1, "2026-12-31")
@@ -239,7 +237,7 @@ def test_si_la_ia_rechaza_la_version_nueva_se_conserva_la_aprobada(cliente_con_u
 
 @pytest.mark.unit
 @pytest.mark.target("aprobar_documento_ia")
-def test_si_la_ia_aprueba_la_version_nueva_se_olvida_la_anterior(cliente_con_umbral, mocker):  # noqa: F811
+def test_si_la_ia_aprueba_la_version_nueva_se_olvida_la_anterior(cliente_con_umbral, mocker):
     """Igual que cuando aprueba una persona."""
     assert decide_la_ia(cliente_con_umbral, mocker, BUENA) == (opt("Aprobado"), None, None)
 
@@ -249,83 +247,83 @@ def test_si_la_ia_aprueba_la_version_nueva_se_olvida_la_anterior(cliente_con_umb
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_documento")
-def test_la_version_que_llega_de_la_otra_cuenta_conserva_lo_aprobado_aqui(cuenta):  # noqa: F811
+def test_la_version_que_llega_de_la_otra_cuenta_conserva_lo_aprobado_aqui(cuenta_sync):
     """La vigencia es la que tenía este cliente, no la que trae la versión nueva."""
-    cuenta.doc = documento_sync(cuenta, "Aprobado", versiones=1, vigencia_fin="2026-12-31")
-    recibir(cuenta, documento_sync(cuenta, "Aprobado", versiones=2, vigencia_fin="2030-01-01"))
-    assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Pendiente"), 1, "2026-12-31")
+    cuenta_sync.doc = documento_sync(cuenta_sync, "Aprobado", versiones=1, vigencia_fin="2026-12-31")
+    recibir(cuenta_sync, documento_sync(cuenta_sync, "Aprobado", versiones=2, vigencia_fin="2030-01-01"))
+    assert previa_de(cuenta_sync.acc, cuenta_sync.guardado) == (opt("Pendiente"), 1, "2026-12-31")
 
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_documento")
-def test_el_contratista_no_puede_mandar_una_aprobacion_previa(cuenta):  # noqa: F811
+def test_el_contratista_no_puede_mandar_una_aprobacion_previa(cuenta_sync):
     """Si falla, un contratista entra a la caseta diciendo que ya lo habían aprobado."""
-    f = cuenta.f
-    llega = documento_sync(cuenta, "Pendiente", versiones=2)
+    f = cuenta_sync.f
+    llega = documento_sync(cuenta_sync, "Pendiente", versiones=2)
     llega[f["aprobaciones"]][0].update({f["aprobacion_previa_version"]: 1, f["aprobacion_previa_vence"]: "2030-01-01"})
-    cuenta.doc = documento_sync(cuenta, "Rechazado", versiones=1)
-    recibir(cuenta, llega)
-    assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Pendiente"), None, None)
+    cuenta_sync.doc = documento_sync(cuenta_sync, "Rechazado", versiones=1)
+    recibir(cuenta_sync, llega)
+    assert previa_de(cuenta_sync.acc, cuenta_sync.guardado) == (opt("Pendiente"), None, None)
 
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_documento")
-def test_si_cambia_de_requerimiento_lo_aprobado_ya_no_cuenta(cuenta):  # noqa: F811
+def test_si_cambia_de_requerimiento_lo_aprobado_ya_no_cuenta(cuenta_sync):
     """Se aprobó para otra cosa."""
-    cuenta.doc = documento_sync(cuenta, "Aprobado", versiones=1, requerimiento_id="ine")
-    recibir(cuenta, documento_sync(cuenta, "Aprobado", versiones=2, requerimiento_id="licencia"))
-    assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Pendiente"), None, None)
+    cuenta_sync.doc = documento_sync(cuenta_sync, "Aprobado", versiones=1, requerimiento_id="ine")
+    recibir(cuenta_sync, documento_sync(cuenta_sync, "Aprobado", versiones=2, requerimiento_id="licencia"))
+    assert previa_de(cuenta_sync.acc, cuenta_sync.guardado) == (opt("Pendiente"), None, None)
 
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_documento", "_doc_cambio_destino")
-def test_lo_aprobado_no_pasa_a_otro_periodo(cuenta):  # noqa: F811
+def test_lo_aprobado_no_pasa_a_otro_periodo(cuenta_sync):
     """Con versión nueva o con la misma: se aprobó mayo, no junio."""
-    cuenta.doc = documento_sync(cuenta, "Aprobado", versiones=1, periodo_clave="2026-05")
+    cuenta_sync.doc = documento_sync(cuenta_sync, "Aprobado", versiones=1, periodo_clave="2026-05")
     for versiones in (1, 2):
-        recibir(cuenta, documento_sync(cuenta, "Aprobado", versiones=versiones, periodo_clave="2026-06"))
-        assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Pendiente"), None, None)
+        recibir(cuenta_sync, documento_sync(cuenta_sync, "Aprobado", versiones=versiones, periodo_clave="2026-06"))
+        assert previa_de(cuenta_sync.acc, cuenta_sync.guardado) == (opt("Pendiente"), None, None)
 
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_documento", "_doc_cambio_destino")
-def test_lo_aprobado_no_pasa_a_otro_empleado(cuenta):  # noqa: F811
+def test_lo_aprobado_no_pasa_a_otro_empleado(cuenta_sync):
     """Si falla, una persona entra a la caseta con el documento de otra."""
     persona = {"dueno_tipo": opt("Persona")}
-    cuenta.doc = documento_sync(cuenta, "Aprobado", versiones=1, dueno_empleado_id="juan", **persona)
-    recibir(cuenta, documento_sync(cuenta, "Aprobado", versiones=2, dueno_empleado_id="luis", **persona))
-    assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Pendiente"), None, None)
+    cuenta_sync.doc = documento_sync(cuenta_sync, "Aprobado", versiones=1, dueno_empleado_id="juan", **persona)
+    recibir(cuenta_sync, documento_sync(cuenta_sync, "Aprobado", versiones=2, dueno_empleado_id="luis", **persona))
+    assert previa_de(cuenta_sync.acc, cuenta_sync.guardado) == (opt("Pendiente"), None, None)
 
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_documento", "_doc_cambio_destino")
-def test_reenviar_sin_cambios_no_quita_la_aprobacion(cuenta):  # noqa: F811
+def test_reenviar_sin_cambios_no_quita_la_aprobacion(cuenta_sync):
     """El cuadre diario reenvía documentos: si falla, todo lo aprobado regresa a Por revisar."""
     igual = {"dueno_tipo": opt("Persona"), "dueno_empleado_id": "juan", "periodo_clave": "2026-05", "requerimiento_id": "ine"}
-    cuenta.doc = documento_sync(cuenta, "Aprobado", **igual)
-    recibir(cuenta, documento_sync(cuenta, "Pendiente", **igual))
-    assert previa_de(cuenta.acc, cuenta.guardado)[0] == opt("Aprobado")
+    cuenta_sync.doc = documento_sync(cuenta_sync, "Aprobado", **igual)
+    recibir(cuenta_sync, documento_sync(cuenta_sync, "Pendiente", **igual))
+    assert previa_de(cuenta_sync.acc, cuenta_sync.guardado)[0] == opt("Aprobado")
 
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_documento")
-def test_la_otra_cuenta_no_borra_un_documento_con_una_version_aprobada(cuenta):  # noqa: F811
+def test_la_otra_cuenta_no_borra_un_documento_con_una_version_aprobada(cuenta_sync):
     """El cliente se quedaría sin lo que aprobó y el contrato bajaría."""
-    f = cuenta.f
-    cuenta.doc = documento_sync(cuenta, "Pendiente", versiones=2)
-    cuenta.doc[f["aprobaciones"]][0][f["aprobacion_previa_version"]] = 1
+    f = cuenta_sync.f
+    cuenta_sync.doc = documento_sync(cuenta_sync, "Pendiente", versiones=2)
+    cuenta_sync.doc[f["aprobaciones"]][0][f["aprobacion_previa_version"]] = 1
     with pytest.raises(Exception) as exc:
-        cuenta.acc._sync_in_documento(cuenta.acc, REL, {"documento_id": DOC, "borrar": True})
+        cuenta_sync.acc._sync_in_documento(cuenta_sync.acc, REL, {"documento_id": DOC, "borrar": True})
     assert "no se puede borrar" in mensaje(exc)
 
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_in_decision_documento")
-def test_el_rechazo_que_regresa_conserva_lo_aprobado_del_contratista(cuenta):  # noqa: F811
+def test_el_rechazo_que_regresa_conserva_lo_aprobado_del_contratista(cuenta_sync):
     """La cuenta del contratista guarda lo mismo que la del cliente."""
-    f = cuenta.f
-    cuenta.doc = documento_sync(cuenta, "Pendiente", versiones=2)
-    cuenta.doc[f["aprobaciones"]][0].update({f["aprobacion_previa_version"]: 1, f["aprobacion_previa_vence"]: "2026-12-31"})
-    cuenta.acc._sync_in_decision_documento(cuenta.acc, REL, {
+    f = cuenta_sync.f
+    cuenta_sync.doc = documento_sync(cuenta_sync, "Pendiente", versiones=2)
+    cuenta_sync.doc[f["aprobaciones"]][0].update({f["aprobacion_previa_version"]: 1, f["aprobacion_previa_vence"]: "2026-12-31"})
+    cuenta_sync.acc._sync_in_decision_documento(cuenta_sync.acc, REL, {
         "documento_id": DOC, "version": 2, "aprobacion": {f["aprobacion_decision"]: opt("Rechazado")}})
-    assert previa_de(cuenta.acc, cuenta.guardado) == (opt("Rechazado"), 1, "2026-12-31")
+    assert previa_de(cuenta_sync.acc, cuenta_sync.guardado) == (opt("Rechazado"), 1, "2026-12-31")

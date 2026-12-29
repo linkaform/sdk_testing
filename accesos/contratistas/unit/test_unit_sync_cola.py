@@ -360,9 +360,10 @@ def test_el_recalculo_de_un_contrato_pide_el_de_su_relacion_y_se_repite_si_no_se
     mocker.patch.object(cuenta, "_ctr_get", return_value={"_id": "c1", "answers": {campo: "r1"}})
     fondo = mocker.patch.object(cuenta, "_sync_en_fondo")
     for sync in ({"filas": 3}, None, {"error": "lo rechazó"}):
+        fondo.reset_mock()
         yo.recalcular_contrato.return_value = {"sync": sync}
         cuenta.sync_recalcular_contrato("c1")
-        assert fondo.call_args.args == ((cuenta.sync_recalcular_relacion, ("r1",), {}),)
+        fondo.assert_called_once_with((cuenta.sync_recalcular_relacion, ("r1",), {}))
     fondo.reset_mock()
     yo.recalcular_contrato.return_value = {"sync": {"error": "no respondió", "pasajero": True}}
     with pytest.raises(RuntimeError, match="no respondió"):

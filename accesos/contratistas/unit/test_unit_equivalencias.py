@@ -21,6 +21,36 @@ INE_NORTE, INE_SUR, AVISO_SUR, INE_MIO = "ine-norte", "ine-sur", "aviso-sur", "i
 RELACION, CUMPLIMIENTO, DOCUMENTOS, CONTRATOS = 1, 2, 3, 4
 
 
+def valores(dato, ruta):
+    """Lo que hay en `a.b.c`, entrando a los grupos repetitivos como Mongo."""
+    if isinstance(dato, list):
+        return [v for x in dato for v in valores(x, ruta)]
+    if not ruta:
+        return [dato]
+    return valores(dato[ruta[0]], ruta[1:]) if isinstance(dato, dict) and ruta[0] in dato else []
+
+
+def cumple(registro, match):
+    """Filtro de Mongo en memoria. Un operador que no conoce truena: ignorarlo regresaba todo."""
+    for campo, pide in match.items():
+        if campo == "$and":
+            ok = all(cumple(registro, m) for m in pide)
+        elif campo == "$or":
+            ok = any(cumple(registro, m) for m in pide)
+        elif campo.startswith("$"):
+            pytest.fail(f"La base simulada no conoce {campo}")
+        else:
+            hay = valores(registro, campo.split(".")) or [None]
+            ops = pide if isinstance(pide, dict) and any(k.startswith("$") for k in pide) else {"$eq": pide}
+            if set(ops) - {"$eq", "$in", "$ne", "$nin"}:
+                pytest.fail(f"La base simulada no conoce {set(ops)}")
+            ok = all((v in hay) if o == "$eq" else (v not in hay) if o == "$ne" else any(x in v for x in hay) == (o == "$in")
+                     for o, v in ops.items())
+        if not ok:
+            return False
+    return True
+
+
 @pytest.fixture
 def yo(accesos_no_api, mocker):
     """El contratista con dos clientes que tienen a Ana en su contrato; nada sale de verdad."""
@@ -48,10 +78,10 @@ def yo(accesos_no_api, mocker):
                                                     fc["empleados"]: [{fc["empleado_id"]: "ana"}]}} for c in (NORTE, SUR)],
     }
 
-    def buscar(form, match=None, one=False, **_k):
-        simples = {k[len("answers."):]: v for k, v in (match or {}).items() if not isinstance(v, (dict, list))}
-        filas = [copy.deepcopy(r) for r in acc.formas[form]
-                 if all(r["answers"].get(k) == v for k, v in simples.items())]
+    def buscar(form, match=None, one=False, sort=None, **_k):
+        filas = [copy.deepcopy(r) for r in acc.formas[form] if cumple(r, match or {})]
+        for campo, sentido in reversed(sort or []):
+            filas.sort(key=lambda r: r.get(campo) or "", reverse=sentido == -1)
         return (filas[0] if filas else None) if one else filas
 
     def guardar(form, rid, answers, _accion):
@@ -440,3 +470,38 @@ def test_lo_que_el_cliente_vio_sin_requerimiento_no_aprueba_el_suyo(yo, mocker):
     res = yo._sync_in_cuadrar_documentos(yo, f"rel-{SUR}", {"documentos": [
         {"id": "doc0", "versiones": 1, "decision": "Pendiente", "fecha": "", "requerimiento": alla, "comentarios": []}]})
     assert res["enviando"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.target("list_documentos")
+def test_un_cliente_no_ve_en_la_lista_lo_que_no_se_le_compartio(yo):
+    """La lista solo trae lo propio y lo compartido."""
+    con_documento(yo, INE_NORTE, {NORTE: "pendiente"})
+    con_documento(yo, INE_SUR, {SUR: "pendiente"})
+    assert yo.list_documentos()["total"] == 2
+    yo.ctr_empresa_activa_id.return_value = SUR
+    assert [d["id"] for d in yo.list_documentos()["items"]] == ["doc1"]
+
+
+def con_tres_ine(acc):
+    """Tres INE guardadas en desorden; del más nuevo al más viejo son doc1, doc0, doc2."""
+    for _ in range(3):
+        con_documento(acc, INE_NORTE)
+    for r, fecha in zip(acc.formas[DOCUMENTOS], ("2026-02-01", "2026-03-01", "2026-01-01")):
+        r["updated_at"] = fecha
+
+
+@pytest.mark.unit
+@pytest.mark.target("list_documentos")
+def test_la_lista_de_documentos_va_del_mas_nuevo_al_mas_viejo(yo):
+    """La caseta enseña el primero de cada requerimiento: en otro orden, el guardia ve la INE vencida."""
+    con_tres_ine(yo)
+    assert [d["id"] for d in yo.list_documentos()["items"]] == ["doc1", "doc0", "doc2"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cum_documentos")
+def test_el_cumplimiento_revisa_del_mas_nuevo_al_mas_viejo(yo):
+    """Con la vencida primero, la caseta no deja entrar a quien ya subió la vigente."""
+    con_tres_ine(yo)
+    assert [d["_id"] for d in yo._cum_documentos(YO, {})] == ["doc1", "doc0", "doc2"]
