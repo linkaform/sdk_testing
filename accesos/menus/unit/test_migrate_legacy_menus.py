@@ -3,7 +3,7 @@
 """
 "Migrar" de Configuración de Menús (migrate_legacy_menus de base) en modo de
 prueba (dry_run), con la forma legacy y el catálogo de menús simulados.
-Notion: TB-423.
+Notion: TB-423. Ticket 2612-1985.
 """
 
 import pytest
@@ -22,6 +22,7 @@ def base_menus():
     return Base(settings, use_api=False)
 
 
+@pytest.mark.bug(1985)
 def test_migrar_un_usuario_sin_menus_conocidos_no_le_da_todo_el_catalogo(base_menus, mocker):
     """
     TB-423: si ninguno de los menús legacy del usuario está en
