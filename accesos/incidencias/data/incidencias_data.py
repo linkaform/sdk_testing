@@ -157,3 +157,32 @@ CAMPOS_SOLO_LINKAFORM = {
     "688bc7751037e90c4ccd4fb1": "QA-1234",  # Placas
     "66a83abdde752e12018fbc4c": {"65f22098d1dc5e0b9529e89a": "Moto"},  # Catálogo de vehículo
 }
+
+# Filtro de la lista (incidencias_base_match): lo que manda el front en
+# Abiertas con dos ubicaciones del header y la gravedad con acento; Todos no
+# manda estatus.
+OTRA_UBICACION = "Planta Durango"
+ESTATUS_ABIERTAS = "Abierto"
+PRIORIDAD_CON_ACENTO = "Crítica"
+
+# Lista paginada (get_list_incidences): 30 incidencias, el front pide la
+# segunda página de 10.
+TOTAL_INCIDENCIAS = 30
+PAGINA_INCIDENCIAS = {"limit": 10, "skip": 10}
+INCIDENCIAS_DE_LA_PAGINA = [
+    {"_id": "i1", "folio": "301-10", "estatus": "abierto", "prioridad_incidencia": "critica"},
+    {"_id": "i2", "folio": "302-10", "estatus": "cerrado", "prioridad_incidencia": "leve"},
+]
+
+# Eliminar desde la tabla de Todos: folios seleccionados.
+FOLIOS_A_ELIMINAR = ["301-10", "302-10"]
+
+# Historial: la incidencia antes y después de cambiar su estatus.
+HISTORIAL_ABIERTA = {"estatus": "Abierto"}
+HISTORIAL_CERRADA = {"estatus": "Cerrado"}
+HISTORIAL_ABIERTA_MINUSCULAS = {"estatus": "abierto"}
+
+# Tipo de incidencia escrito a mano que ya está en el catálogo con otros
+# espacios, mayúsculas y acentos.
+TIPO_EN_CATALOGO = "Intrusión"
+TIPO_ESCRITO_A_MANO = "  INTRUSION  "
