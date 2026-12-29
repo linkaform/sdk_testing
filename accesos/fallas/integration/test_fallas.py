@@ -51,6 +51,7 @@ def test_cerrar_falla_la_pasa_a_cerradas(acceso_obj, falla_abierta):
     TB-139: al cerrar una falla desde su detalle debe quedar 'resuelto' con
     fecha de solución, aparecer en Cerradas y salir de Abiertas. Si sigue en
     Abiertas, se vuelve a atender una falla que ya se resolvió.
+    Bug 2610-1521 corregido (addons 010083c).
     """
     comentario = falla_abierta["falla_comentarios"]
     res = acceso_obj.update_failure(dict(CERRAR_FALLA), falla_abierta["folio"])
@@ -86,6 +87,7 @@ def test_todos_trae_fallas_abiertas_y_cerradas(acceso_obj, mock_falla_nueva, fal
     TB-143: la pestaña Todos no filtra por estatus. Con una falla abierta y
     otra cerrada, Todos debe traer las dos, cada una con su estatus; si falta
     una, el historial de fallas queda incompleto.
+    Bug 2610-1521 corregido (addons 010083c).
     """
     otra = copy.deepcopy(mock_falla_nueva)
     otra["falla_comentarios"] = f"{COMENTARIO_FALLA} {uuid.uuid4().hex[:8]}"
