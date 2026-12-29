@@ -399,6 +399,57 @@ def test_la_ia_rechaza_si_no_se_cumple_un_criterio():
     assert decision == "Rechazado" and "No cumple: Trae la edad (no viene la edad)." in motivo
 
 
+VIGENTE = {"texto": "Está vigente a la fecha de carga", "cumple": False, "motivo": "ya venció"}
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_no_rechaza_por_vigencia_si_la_fecha_leida_sigue_vigente():
+    """La IA leyó 2027-01-31 y aun así dijo que ya venció: lo revisa una persona, que ve las dos cosas."""
+    decision, motivo = decidir(criterios=[VIGENTE])
+    assert decision == "Pendiente" and "Está vigente a la fecha de carga (ya venció)" in motivo and "2027-01-31" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_no_rechaza_por_vigencia_el_dia_que_vence():
+    """El último día todavía cuenta como vigente."""
+    decision, _ = decidir(criterios=[VIGENTE], campos={"vigencia_fin": HOY}, capturada=HOY)
+    assert decision == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_no_rechaza_por_vigencia_si_por_su_emision_sigue_vigente():
+    """El archivo solo trae su emisión: cuenta el vencimiento calculado."""
+    decision, motivo = decidir(criterios=[VIGENTE], campos={}, calculada="2027-01-31")
+    assert decision == "Pendiente" and "2027-01-31" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_un_acuse_vigente_no_se_rechaza_por_el_criterio_de_vigencia(cliente_con_umbral, mocker):
+    """Todo el recorrido: el vencimiento sale de su emisión y el requerimiento."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "2026-07-10", criterios=[VIGENTE]) == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_rechaza_por_vigencia_si_no_se_leyo_cuando_vence():
+    """Sin una fecha que la contradiga, cuenta lo que dijo la IA aunque se haya capturado otra."""
+    decision, motivo = decidir(criterios=[VIGENTE], campos={})
+    assert decision == "Rechazado" and VIGENTE["texto"] in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_otro_criterio_incumplido_rechaza_sin_mencionar_la_vigencia():
+    """Al contratista solo le llega lo que de verdad debe corregir."""
+    otro = {"texto": "Trae la edad", "cumple": False, "motivo": "no viene"}
+    decision, motivo = decidir(criterios=[VIGENTE, otro])
+    assert decision == "Rechazado" and "Trae la edad" in motivo and VIGENTE["texto"] not in motivo
+
+
 @pytest.mark.unit
 @pytest.mark.target("doc_auto_decision")
 def test_la_ia_deja_pendiente_si_no_pudo_confirmar_un_criterio():
