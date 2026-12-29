@@ -21,8 +21,9 @@ def test_quitar_el_nombre_del_suplente_lo_borra_del_turno(accesos_turnos_api):
     """
     TB-130: con el turno abierto y un suplente guardado, quitar el nombre del
     suplente (update_delete_suplente con nombre vacío) debe dejar el turno sin
-    suplente. Ticket 2610-1577: con el nombre vacío manda answers vacíos y el
-    suplente se queda en el turno.
+    suplente. Ticket 2610-1577: el suplente vive en el grupo de guardias y
+    update_delete_suplente lo manda al nivel principal del registro, así que
+    no se guarda ni se borra.
     """
     acc = accesos_turnos_api
     user_id = acc.user["user_id"]
