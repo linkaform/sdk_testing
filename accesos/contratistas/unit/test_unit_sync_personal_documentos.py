@@ -41,7 +41,7 @@ def cuenta(accesos_no_api, mocker):
     mocker.patch.object(acc, "_ctr_find", side_effect=lambda form, match=None, **k: acc.docs)
     mocker.patch.object(acc, "sync_conexion", return_value=acc.con)
     mocker.patch.object(acc, "sync_yo", return_value=acc)
-    mocker.patch.object(acc, "_eqv_compartir_relacion")  # test_unit_equivalencias.py
+    mocker.patch.object(acc, "sync_compartir_relacion", return_value=[])  # test_unit_equivalencias.py
     mocker.patch.object(acc, "_eqv_answers_para", return_value=lambda a: a or {})
     mocker.patch.object(acc, "sync_documento").__name__ = "sync_documento"  # sale en el log si falla
     return acc
