@@ -4,8 +4,6 @@
 
 import pytest
 
-pytestmark = pytest.mark.back("sanic")
-
 
 @pytest.mark.unit
 @pytest.mark.target("get_page_stats")

@@ -18,23 +18,13 @@ Sin umbral nada cambia. Una persona puede cambiar después lo que decidió la IA
 import threading
 
 import pytest
-import simplejson
 
+from .ayudas_documentos import BUENA, REQ, _doc_pendiente, opt
 from .test_unit_cases import hoy_fijo, mensaje
 
 pytestmark = pytest.mark.back("sanic")
 
 HOY = "2026-06-15"
-REQ = "6900000000000000000000r1"
-BUENA = {"legible": True, "confianza": 88, "alertas": [],
-         "mapeo": {"id": REQ, "confianza": 90}, "propietario": {"id": "emp1", "confianza": 90},
-         "campos": {"vigencia_fin": "2027-01-31"}}
-
-
-def opt(valor):
-    """lkf_addons de Sanic no existe en el contenedor de addons: se importa al usarlo."""
-    from lkf_addons.accesos.contratistas_contratos import opt as _opt
-    return _opt(valor)
 
 
 def decidir(umbral=70, **cambio):
@@ -270,31 +260,6 @@ def test_un_contratista_dentro_de_la_cuenta_no_puede_cambiar_el_umbral(cuenta_co
         cuenta_con_umbral_90.set_umbral_ia(80)
     assert "empresa de la cuenta" in mensaje(exc)
     cuenta_con_umbral_90.patch_empresa.assert_not_called()
-
-
-def _doc_pendiente(acc, decision="Pendiente"):
-    f = acc.ctr_f["documentos_de_cumplimiento"]
-    return f, {"_id": "d1", "answers": {
-        f["requerimiento_id"]: REQ, f["dueno_empresa_id"]: "ctr1", f["dueno_empleado_id"]: "emp1",
-        f["archivo"]: [{"file_name": "imss.pdf", "file_url": "https://x/imss.pdf"}],
-        # La lectura del contratista dice 99: no debe contar.
-        f["lectura_ia"]: simplejson.dumps({**BUENA, "confianza": 99}),
-        f["aprobaciones"]: [{f["aprobacion_cliente_id"]: "cli1", f["aprobacion_cliente"]: "Cliente Uno",
-                             f["aprobacion_decision"]: opt(decision)}],
-        f["versiones"]: [{f["version_numero"]: 1, f["version_estatus"]: opt("Por revisar")}],
-    }}
-
-
-@pytest.fixture
-def cliente_con_umbral(accesos_no_api, mocker):
-    acc = accesos_no_api
-    hoy_fijo(acc, mocker)
-    mocker.patch.object(acc, "get_umbral_ia", return_value={"umbral": 80})
-    mocker.patch.object(acc, "ctr_empresa_propia", return_value={"_id": "cli1", "answers": {}})
-    mocker.patch.object(acc, "ai", object(), create=True)
-    mocker.patch.object(acc, "_doc_estatus", return_value="Aceptado")
-    mocker.patch.object(acc, "_doc_recalcular")
-    return acc
 
 
 @pytest.mark.unit
