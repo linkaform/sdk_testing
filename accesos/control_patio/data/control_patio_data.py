@@ -182,3 +182,7 @@ MATERIALES_INSPECCIONADOS = [
         "evidencia": [IMAGEN_PREPROD], "comentario": "Una caja llegó golpeada",
     },
 ]
+
+# "Analizar con IA" en el detalle de la visita: datos del conductor que manda
+# el front cuando la bitácora no los tenía (accesos/transportista/[id]/page.tsx).
+CONDUCTOR_ANALIZADO = {"conductor": {"nombre": "Conductor QA IA", "no_licencia": "LIC-QA-422"}}
