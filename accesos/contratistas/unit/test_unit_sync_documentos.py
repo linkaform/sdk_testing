@@ -196,6 +196,29 @@ def test_una_version_vieja_con_otro_archivo_ya_no_sale_aceptada(cuenta_sync):
     assert [v[f["version_estatus"]] for v in c.guardado[f["versiones"]]] == [opt("Por revisar"), opt("Aceptado"), opt("Por revisar")]
 
 
+def rechazado_y_otro_archivo(c, *archivos):
+    """(decisión, motivo que queda en la versión 1) de uno rechazado que llega con `archivos`."""
+    f = c.f
+    c.doc = documento_sync(c, "Rechazado", versiones=[{
+        f["version_archivo"]: archivo("ine.pdf"), f["version_estatus"]: opt("Rechazado"), f["version_motivo_rechazo"]: "Borroso"}])
+    recibir(c, documento_sync(c, "Rechazado", versiones=[{f["version_archivo"]: archivo(a)} for a in archivos]))
+    return decision(c)[0], c.guardado[f["versiones"]][0].get(f["version_motivo_rechazo"])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_alterar_un_rechazado_no_le_quita_el_rechazo(cuenta_sync):
+    """Si volviera a Pendiente, el contratista borraría el rechazo y su motivo."""
+    assert rechazado_y_otro_archivo(cuenta_sync, "otro.pdf") == ("Rechazado", "Borroso")
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_la_version_nueva_de_un_rechazado_se_revisa_y_conserva_el_motivo(cuenta_sync):
+    """El motivo sigue en el historial aunque también cambien el archivo rechazado."""
+    assert rechazado_y_otro_archivo(cuenta_sync, "otro.pdf", "nuevo.pdf") == ("Pendiente", "Borroso")
+
+
 AHORA = "2026-06-15 12:00:00"
 
 
