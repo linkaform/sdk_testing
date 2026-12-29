@@ -6,6 +6,8 @@ do_checkout: Iniciar y Cerrar turno de la caseta).
 Notion: TB-131.
 """
 
+import copy
+
 import pytest
 
 from lkf_modules.accesos.items.scripts.Accesos.accesos_testing import do_checkin, do_checkout
@@ -24,7 +26,7 @@ def test_abrir_y_cerrar_turno_registra_la_asistencia_del_guardia(accesos_turnos_
     acc = accesos_turnos_api
     f, cf = acc.f, acc.checkin_fields
     location, area = TURN_DATA_10["location"], TURN_DATA_10["area"]
-    turno = do_checkin(acc, dict(TURN_DATA_10))
+    turno = do_checkin(acc, copy.deepcopy(TURN_DATA_10))
     assert turno.get("status_code") in (200, 201, 202), f"No se pudo abrir el turno: {turno}"
     checkin_id = turno["json"]["id"]
 
