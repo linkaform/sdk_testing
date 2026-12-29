@@ -93,3 +93,32 @@ RONDINES_CON_INCIDENCIAS = [
 ]
 # El front pide la pestaña con limit=0 (IncidenciasAreaDashboard.tsx): todas.
 LIMIT_TODAS = 0
+
+# Pestaña Rondines del área (get_rondines_by_area): 30 rondines en la
+# bitácora, el front pide la segunda página de 10.
+TOTAL_RONDINES_AREA = 30
+PAGINA_RONDINES = {"limit": 10, "skip": 10}
+RONDINES_DEL_AREA = [
+    {"_id": "b1", "folio": "201-10", "nombre_recorrido": "Recorrido QA", "ubicacion": LOCATION, "estatus_rondin": "realizado"},
+    {"_id": "b2", "folio": "202-10", "nombre_recorrido": "Recorrido QA", "ubicacion": LOCATION, "estatus_rondin": "en_proceso"},
+]
+
+# Catálogo de direcciones (get_catalog_direcciones): id del estatus del
+# contacto, fijo dentro de la función. Un contacto sin estatus cuenta como
+# Activo.
+ESTATUS_CONTACTO_ID = "663a7f67e48382c5b1230909"
+CONTACTOS_CATALOGO = [
+    {"nombre": "Zeta Oficinas QA", "estatus": "Activo"},
+    {"nombre": "Beta Bodega QA", "estatus": "Inactivo"},
+    {"nombre": "Alfa Planta QA", "estatus": None},
+]
+
+# + Nueva Área sin dirección: se usa el contacto que se llama como la
+# ubicación.
+CALLE_UBICACION = "Av. QA 100"
+# Payload del modal + Nueva Área con "Utilizar Área en" y múltiple ubicación.
+AREA_NUEVA_CON_USOS = {**AREA_NUEVA, "multiple_ubicacion": "si", "usos": ["rondines"]}
+GEOLOCALIZACION_AREA = {"latitude": 25.6866, "longitude": -100.3161}
+
+# Editar un área con una dirección que ya no está en el catálogo de contacto.
+EDICION_DIRECCION_INEXISTENTE = {"nombre": "Caseta Principal QA editada", "direccion": "Dirección QA que no existe"}
