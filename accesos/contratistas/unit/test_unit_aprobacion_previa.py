@@ -242,6 +242,22 @@ def test_si_la_ia_aprueba_la_version_nueva_se_olvida_la_anterior(cliente_con_umb
     assert decide_la_ia(cliente_con_umbral, mocker, BUENA) == (opt("Aprobado"), None, None)
 
 
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_la_ia_no_aprueba_si_la_vigencia_cambio_mientras_leia(cliente_con_umbral, mocker):
+    """Leer tarda hasta un minuto: aprobaría una vigencia que no estaba cuando empezó."""
+    acc = cliente_con_umbral
+    f, antes = _doc_pendiente(acc)
+    _, despues = _doc_pendiente(acc)
+    despues["answers"][f["vigencia_fin"]] = "2030-12-31"
+    mocker.patch.object(acc, "_ctr_get", side_effect=[antes, despues])
+    mocker.patch.object(acc, "analizar_documento", return_value=BUENA)
+    mocker.patch.object(acc, "_doc_decidido")
+    patch = mocker.patch.object(acc, "_ctr_patch")
+    assert acc.aprobar_documento_ia("d1") is None
+    patch.assert_not_called()
+
+
 # ------------------------------------------------- entre cuentas
 
 
