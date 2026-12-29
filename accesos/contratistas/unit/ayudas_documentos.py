@@ -27,6 +27,7 @@ def _doc_pendiente(acc, decision="Pendiente"):
     return f, {"_id": "d1", "answers": {
         f["requerimiento_id"]: REQ, f["dueno_empresa_id"]: "ctr1", f["dueno_empleado_id"]: "emp1",
         f["archivo"]: [{"file_name": "imss.pdf", "file_url": "https://x/imss.pdf"}],
+        f["vigencia_fin"]: BUENA["campos"]["vigencia_fin"],
         # La lectura del contratista dice 99: no debe contar.
         f["lectura_ia"]: simplejson.dumps({**BUENA, "confianza": 99}),
         f["aprobaciones"]: [{f["aprobacion_cliente_id"]: "cli1", f["aprobacion_cliente"]: "Cliente Uno",

@@ -339,6 +339,33 @@ def test_un_contratista_con_acceso_a_la_cuenta_no_ve_ni_cambia_el_prompt(cuenta)
     assert cuenta.patch.call_args.args[2][f["prompt_ia"]] == PROMPT_IA
 
 
+def trae_vencimiento(acc, **respuesta):
+    """Si se pierde un vencimiento, se calcularía otro por la emisión y se aprobaría uno falso."""
+    acc.llamar.return_value = {**RESPUESTA, "campos": {"vigencia_inicio": "2026-06-10"}, **respuesta}
+    return acc.analizar_documento(ARCHIVO, REQ, empresa_id="ctr1")["trae_vencimiento"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_un_vencimiento_en_otro_formato_cuenta_como_que_lo_trae(cuenta):
+    """No se entiende como fecha, pero ahí está."""
+    assert trae_vencimiento(cuenta, campos={"vigencia_inicio": "2026-06-10", "vigencia_fin": "01/07/2026"}) is True
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_un_vencimiento_en_los_datos_extraidos_cuenta_como_que_lo_trae(cuenta):
+    """Un REPSE lo puede traer solo ahí."""
+    assert trae_vencimiento(cuenta, extraccion={"fecha_vencimiento": "2026-07-01"}) is True
+
+
+@pytest.mark.unit
+@pytest.mark.target("analizar_documento")
+def test_un_acuse_que_solo_trae_emision_no_trae_vencimiento(cuenta):
+    """Es el que sí se calcula."""
+    assert trae_vencimiento(cuenta) is False
+
+
 def probar_con_respuesta(acc, indicaciones):
     """
     Paco (12-23). Si falla, se aprueba solo un documento sin haber visto lo
