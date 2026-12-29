@@ -306,6 +306,18 @@ def test_la_constancia_de_una_sesion_llega_sin_vencimiento(cuenta_sync, mocker):
     assert not c.guardado.get(c.f["vigencia_fin"])
 
 
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_poner_vencimiento")
+def test_un_acuse_con_la_emision_capturada_a_mano_vence_al_recibirlo(cuenta_sync, mocker):
+    """La IA no leyó bien la emisión y la fecha se manda vacía para calcularla aquí: sin esto nunca vence."""
+    c = cuenta_sync
+    con_requerimiento(c.acc, mocker)
+    leida = lectura(emision="junio de 2026", vence_calculado="2026-12-10")
+    recibir(c, documento_sync(c, "Aprobado", requerimiento_id=REQ, vigencia_inicio="2026-06-10",
+                              lectura_ia=simplejson.dumps(leida)))
+    assert c.guardado.get(c.f["vigencia_fin"]) == "2026-07-10"
+
+
 AHORA = "2026-06-15 12:00:00"
 
 
