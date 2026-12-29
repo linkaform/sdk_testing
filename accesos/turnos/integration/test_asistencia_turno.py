@@ -3,7 +3,7 @@
 """
 Registro de asistencia del guardia al abrir y cerrar su turno (do_checkin y
 do_checkout: Iniciar y Cerrar turno de la caseta).
-Notion: TB-131.
+Notion: TB-131. Ticket 2612-1986.
 """
 
 import copy
@@ -16,6 +16,7 @@ from ..data.turns_data import TURN_DATA_10, FOTO_CIERRE_TURNO
 
 
 @pytest.mark.integration
+@pytest.mark.bug(1986)
 def test_abrir_y_cerrar_turno_registra_la_asistencia_del_guardia(accesos_turnos_api):
     """
     TB-131: al abrir el turno se crea el registro de asistencia del guardia
