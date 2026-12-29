@@ -97,6 +97,128 @@ def test_no_se_pisa_el_documento_de_otra_empresa(cuenta_sync):
     no_entra(cuenta_sync, documento_sync(cuenta_sync), "de otra empresa")
 
 
+def al_reenviar(c, **cambia):
+    """(decisión, vigencia que sigue contando, estatus de la versión) de un documento aprobado que
+    llega otra vez con la misma versión y `cambia`. Lo aprobado es lo que el cliente revisó: si
+    falla, el contratista altera su registro y entra con un documento vencido o que nadie vio."""
+    f = c.f
+    revisado = {"archivo": archivo("ine.pdf"), "vigencia_fin": "2026-12-31", "en_ceros": opt("No")}
+    c.doc = documento_sync(c, "Aprobado", versiones=[{
+        f["version_numero"]: 1, f["version_archivo"]: archivo("ine.pdf"), f["version_estatus"]: opt("Aceptado")}], **revisado)
+    recibir(c, documento_sync(c, "Aprobado", versiones=[{
+        f["version_numero"]: 1, f["version_archivo"]: cambia.pop("en_version", archivo("ine.pdf"))}], **{**revisado, **cambia}))
+    apr = c.guardado[f["aprobaciones"]][0]
+    return decision(c)[0], apr.get(f["aprobacion_previa_vence"]), c.guardado[f["versiones"]][0][f["version_estatus"]]
+
+
+def archivo(nombre):
+    return [{"file_name": nombre, "file_url": f"https://x/{nombre}"}]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_reenviar_lo_mismo_conserva_lo_aprobado(cuenta_sync):
+    """Comentar o el cuadre diario lo reenvían. Un dato vacío es igual que no mandarlo."""
+    assert al_reenviar(cuenta_sync, vigencia_inicio="") == ("Aprobado", None, opt("Aceptado"))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_cambiar_la_vigencia_sin_version_nueva_lo_regresa_a_pendiente(cuenta_sync):
+    """Mientras lo revisan cuenta la vigencia que se aprobó, no la que mandan."""
+    assert al_reenviar(cuenta_sync, vigencia_fin="2030-12-31") == ("Pendiente", "2026-12-31", opt("Por revisar"))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_cambiar_el_archivo_sin_version_nueva_lo_regresa_a_pendiente(cuenta_sync):
+    """El cliente aprobó otro archivo."""
+    assert al_reenviar(cuenta_sync, archivo=archivo("otro.pdf"))[0] == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_cambiar_el_archivo_de_la_version_lo_regresa_a_pendiente(cuenta_sync):
+    """El historial también es lo que se revisó."""
+    assert al_reenviar(cuenta_sync, en_version=archivo("otro.pdf"))[0] == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_marcarlo_en_ceros_sin_version_nueva_lo_regresa_a_pendiente(cuenta_sync):
+    """En ceros también cumple, y el cliente no lo aprobó así."""
+    assert al_reenviar(cuenta_sync, en_ceros=opt("Sí"))[0] == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_dos_cambios_seguidos_conservan_la_vigencia_que_se_aprobo(cuenta_sync):
+    """Al segundo ya está Pendiente: no toma como aprobada la vigencia del primero."""
+    c, f = cuenta_sync, cuenta_sync.f
+    al_reenviar(c, vigencia_fin="2030-12-31")
+    c.doc = c.guardado
+    recibir(c, documento_sync(c, "Aprobado", vigencia_fin="2031-12-31"))
+    assert (decision(c)[0], c.guardado[f["aprobaciones"]][0][f["aprobacion_previa_vence"]]) == ("Pendiente", "2026-12-31")
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_mandar_menos_versiones_lo_regresa_a_pendiente(cuenta_sync):
+    """Quitar versiones también cambia lo que se revisó."""
+    c = cuenta_sync
+    c.doc = documento_sync(c, "Aprobado", versiones=2)
+    recibir(c, documento_sync(c, "Aprobado", versiones=1))
+    assert decision(c)[0] == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_la_ia_no_revisa_un_documento_alterado(cuenta_sync, mocker):
+    """No compara la vigencia capturada con la que lee: aprobaría la que inventó el contratista."""
+    c = cuenta_sync
+    mocker.patch.object(c.acc, "get_umbral_ia", return_value={"umbral": 80})
+    ia = mocker.patch.object(c.acc, "_sync_revisar_con_ia")
+    al_reenviar(c, vigencia_fin="2030-12-31")
+    ia.assert_called_once_with(c.acc, [])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_una_version_vieja_con_otro_archivo_ya_no_sale_aceptada(cuenta_sync):
+    """El historial no puede decir que se aceptó un archivo que nadie vio. La que no cambió sigue igual."""
+    c, f = cuenta_sync, cuenta_sync.f
+
+    def versiones(*nombres, **mas):
+        return [{f["version_archivo"]: archivo(n), **mas} for n in nombres]
+
+    c.doc = documento_sync(c, "Aprobado", versiones=versiones("a.pdf", "b.pdf", **{f["version_estatus"]: opt("Aceptado")}))
+    recibir(c, documento_sync(c, "Aprobado", versiones=versiones("otro.pdf", "b.pdf", "c.pdf")))
+    assert [v[f["version_estatus"]] for v in c.guardado[f["versiones"]]] == [opt("Por revisar"), opt("Aceptado"), opt("Por revisar")]
+
+
+def rechazado_y_otro_archivo(c, *archivos):
+    """(decisión, motivo que queda en la versión 1) de uno rechazado que llega con `archivos`."""
+    f = c.f
+    c.doc = documento_sync(c, "Rechazado", versiones=[{
+        f["version_archivo"]: archivo("ine.pdf"), f["version_estatus"]: opt("Rechazado"), f["version_motivo_rechazo"]: "Borroso"}])
+    recibir(c, documento_sync(c, "Rechazado", versiones=[{f["version_archivo"]: archivo(a)} for a in archivos]))
+    return decision(c)[0], c.guardado[f["versiones"]][0].get(f["version_motivo_rechazo"])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_alterar_un_rechazado_no_le_quita_el_rechazo(cuenta_sync):
+    """Si volviera a Pendiente, el contratista borraría el rechazo y su motivo."""
+    assert rechazado_y_otro_archivo(cuenta_sync, "otro.pdf") == ("Rechazado", "Borroso")
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_la_version_nueva_de_un_rechazado_se_revisa_y_conserva_el_motivo(cuenta_sync):
+    """El motivo sigue en el historial aunque también cambien el archivo rechazado."""
+    assert rechazado_y_otro_archivo(cuenta_sync, "otro.pdf", "nuevo.pdf") == ("Pendiente", "Borroso")
+
+
 AHORA = "2026-06-15 12:00:00"
 
 
