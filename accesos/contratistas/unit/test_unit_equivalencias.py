@@ -12,7 +12,9 @@ import copy
 from datetime import datetime
 
 import pytest
+import simplejson
 
+from .ayudas_documentos import REQ, con_requerimiento, lectura
 from .test_unit_cases import hoy_fijo
 
 pytestmark = pytest.mark.back("sanic")
@@ -264,16 +266,11 @@ def test_no_se_juntan_dos_requerimientos_de_otro_cliente(yo):
         yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": INE_SUR, "mio_id": INE_NORTE}])
 
 
-@pytest.mark.unit
-@pytest.mark.target("upload_documento")
-def test_un_mensual_se_comparte_al_subirlo(yo, mocker):
-    """El periodo se ponía después de ver quién lo pide y no se compartía con nadie."""
+def subir(yo, mocker, **documento):
+    """Alta de un documento de "ana"; regresa lo que se guardó."""
     from lkf_addons.accesos.contratistas_documentos import DocumentosMixin
 
-    f, subido = yo.ctr_f["documentos_de_cumplimiento"], {}
-    yo._eqv_catalogo.return_value["aviso-mio"] = {
-        "id": "aviso-mio", "nombre": "Aviso", "codigo": "", "nivel": "Persona", "periodicidad": "Mensual"}
-    yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": AVISO_SUR, "mio_id": "aviso-mio"}])
+    subido = {}
     yo.formas[yo.Employee.EMPLEADOS] = [{"_id": "ana", "answers": {yo.ctr_f["empleados"]["empresa_id"]: YO}}]
     mocker.patch.object(yo, "_ctr_empresa_ref", return_value={"razon_social": "Yo"})
     mocker.patch.object(yo, "_doc_siguiente_folio", return_value="D-1")
@@ -282,10 +279,71 @@ def test_un_mensual_se_comparte_al_subirlo(yo, mocker):
     mocker.patch.object(yo, "get_documento")
     mocker.patch.object(yo, "_ctr_post", side_effect=lambda form, a, accion: subido.update(a) or "nuevo")
     DocumentosMixin.upload_documento(yo, {
-        "nombre": "Aviso", "archivo": {"name": "a.pdf", "file_url": "https://x/a.pdf"}, "requerimiento_id": "aviso-mio",
-        "dueno": {"tipo": "Persona", "empleado_id": "ana"}, "periodo": {"clave": "2026-12"}})
+        "nombre": "Aviso", "archivo": {"name": "a.pdf", "file_url": "https://x/a.pdf"},
+        "dueno": {"tipo": "Persona", "empleado_id": "ana"}, **documento})
+    return subido
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento")
+def test_un_mensual_se_comparte_al_subirlo(yo, mocker):
+    """El periodo se ponía después de ver quién lo pide y no se compartía con nadie."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    yo._eqv_catalogo.return_value["aviso-mio"] = {
+        "id": "aviso-mio", "nombre": "Aviso", "codigo": "", "nivel": "Persona", "periodicidad": "Mensual"}
+    yo.save_equivalencias(f"rel-{SUR}", [{"requerimiento_id": AVISO_SUR, "mio_id": "aviso-mio"}])
+    subido = subir(yo, mocker, requerimiento_id="aviso-mio", periodo={"clave": "2026-12"})
     assert [x[f["compartido_con_id"]] for x in subido[f["compartido_con"]]] == [SUR]
     assert yo._eqv_answers_para(f"rel-{SUR}")(subido)[f["requerimiento_id"]] == AVISO_SUR
+
+
+@pytest.mark.unit
+@pytest.mark.target("upload_documento", "_doc_poner_vencimiento")
+def test_un_documento_nuevo_que_solo_trae_emision_sale_con_vencimiento(yo, mocker):
+    """El alta y el reemplazo guardan por caminos distintos."""
+    con_requerimiento(yo, mocker)
+    subido = subir(yo, mocker, requerimiento_id=REQ, lectura_ia=lectura())
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    assert subido[f["vigencia_fin"]] == simplejson.loads(subido[f["lectura_ia"]])["vence_calculado"] == "2026-07-10"
+
+
+def vence_para_sur(yo, vence, calculado):
+    """El vencimiento que se le manda a SUR de un documento de NORTE. SUR pide su propio
+    requerimiento, con otra vigencia. `calculado`: lo que se calculó al subirlo."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    a = con_documento(yo, INE_NORTE, {SUR: "pendiente"})
+    a[f["compartido_con"]][0][f["compartido_con_requerimiento_id"]] = INE_SUR
+    a.update({f["vigencia_fin"]: vence, f["lectura_ia"]: simplejson.dumps(lectura(vence_calculado=calculado))})
+    return yo._eqv_answers_para(f"rel-{SUR}")(a).get(f["vigencia_fin"])
+
+
+@pytest.mark.unit
+@pytest.mark.target("_eqv_answers_para")
+def test_no_se_manda_el_vencimiento_calculado_con_otro_requerimiento(yo):
+    """SUR pide otra vigencia y lo calcula él. Si falla, uno permanente allá bloquea al empleado. Aquí
+    ya no importa la vigencia de hoy: cambiarla regresaba a Pendiente lo que SUR aprobó."""
+    assert vence_para_sur(yo, "2026-07-10", "2026-07-10") is None
+
+
+@pytest.mark.unit
+@pytest.mark.target("_eqv_answers_para")
+def test_el_vencimiento_capturado_si_se_manda(yo):
+    """Es del documento, no del requerimiento."""
+    assert vence_para_sur(yo, "2028-01-15", None) == "2028-01-15"
+
+
+@pytest.mark.unit
+@pytest.mark.target("subir_acuse")
+def test_el_vencimiento_de_un_acuse_queda_marcado_como_calculado(yo, mocker):
+    """Sin la marca viajaría a otro cliente con la vigencia de este."""
+    mocker.patch.object(yo, "_doc_requiere_forma")
+    mocker.patch.object(yo, "_cd_req_periodo", return_value=(
+        {"id": REQ, "nombre": "Constancia", "vigencia": {"n": 30, "unidad": "días"}}, {"periodicidad": None}, {"clave": "unico"}))
+    mocker.patch.object(yo, "_cd_contexto", return_value=(None, {}, None))
+    sube = mocker.patch.object(yo, "upload_documento")
+    yo.subir_acuse({"fecha": "2026-06-10", "lectura_ia": lectura()})
+    datos = sube.call_args[0][0]
+    assert datos["vigencia_fin"] == datos["lectura_ia"]["vence_calculado"] == "2026-07-10"
 
 
 @pytest.mark.unit
