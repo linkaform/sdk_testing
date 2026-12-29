@@ -22,3 +22,11 @@ TURN_DATA_15864 = {
     "nombre_suplente": "",
     "checkin_id": "" 
 }
+# Suplente que el guardia escribe en nombre-suplente.tsx (TB-130).
+SUPLENTE_INTEGRACION = "Suplente de prueba QA"
+# Foto que el guardia toma al cerrar el turno (TB-131); distinta a la de la
+# entrada para saber cuál quedó en cada campo de la asistencia.
+FOTO_CIERRE_TURNO = [{
+    "file_name": "cierre_turno_qa.jpeg",
+    "file_url": "https://f001.backblazeb2.com/file/app-linkaform/public-client-126/68600/6076166dfd84fa7ea446b917/2026-02-24T23:08:05.png"
+}]
