@@ -27,7 +27,7 @@ pytestmark = pytest.mark.back("sanic")
 HOY = "2026-06-15"
 
 
-def decidir(umbral=70, capturada=BUENA["campos"]["vigencia_fin"], en_ceros=False, **cambio):
+def decidir(umbral=70, capturada=BUENA["campos"]["vigencia_fin"], en_ceros=False, vence=False, **cambio):
     """
     Pato (juntas 12-16 y 12-18): la IA aprueba sola y, si el documento no es
     el que se pide, rechaza y le dice al contratista por qué ("no viene la
@@ -45,7 +45,7 @@ def decidir(umbral=70, capturada=BUENA["campos"]["vigencia_fin"], en_ceros=False
     from lkf_addons.accesos.contratistas_documentos import doc_auto_decision
 
     return doc_auto_decision({**BUENA, **cambio}, umbral, HOY, capturada, requerimiento_id=REQ, propietario_id="emp1",
-                             en_ceros=en_ceros)
+                             en_ceros=en_ceros, vence=vence)
 
 
 @pytest.mark.unit
@@ -250,6 +250,28 @@ def test_no_se_calcula_si_el_archivo_trae_un_vencimiento_que_no_se_entendio(clie
 def test_queda_pendiente_si_no_se_registro_el_vencimiento_y_el_requerimiento_lo_pide(cliente_con_umbral, mocker):
     """Vacío nunca vencería: bastaría con no capturarlo."""
     assert decidir_acuse(cliente_con_umbral, mocker, "") == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_queda_pendiente_si_el_requerimiento_pide_vigencia_y_no_se_lee_ninguna_fecha(cliente_con_umbral, mocker):
+    """Si falla, basta no capturar el vencimiento y subir un archivo donde no se lea: queda aprobado para siempre."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "", emision=None) == "Pendiente"
+
+
+@pytest.mark.unit
+@pytest.mark.target("doc_auto_decision")
+def test_el_motivo_dice_que_el_requerimiento_pide_vigencia():
+    """Sin eso el revisor no sabe por qué le llegó: no hay dos fechas que comparar."""
+    decision, motivo = decidir(capturada="", campos={}, vence=True)
+    assert decision == "Pendiente" and "requerimiento pide vigencia" in motivo
+
+
+@pytest.mark.unit
+@pytest.mark.target("aprobar_documento_ia")
+def test_la_ia_aprueba_un_permanente_sin_ninguna_fecha(cliente_con_umbral, mocker):
+    """El requerimiento sin vigencia no vence: no tiene por qué traer fecha."""
+    assert decidir_acuse(cliente_con_umbral, mocker, "", vigencia=(None, "días"), emision=None) == "Aprobado"
 
 
 @pytest.mark.unit
