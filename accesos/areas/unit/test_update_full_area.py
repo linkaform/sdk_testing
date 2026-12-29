@@ -3,7 +3,7 @@
 """
 Editar un área desde su modal (update_full_area en Sanic) con el catálogo de
 contacto y el guardado simulados.
-Notion: TB-390.
+Notion: TB-390. Ticket 2612-1984.
 """
 
 import pytest
@@ -17,6 +17,7 @@ from ..data.areas_data import (
 pytestmark = pytest.mark.back("sanic")
 
 
+@pytest.mark.bug(1984)
 def test_editar_un_area_con_una_direccion_que_no_existe_no_borra_el_contacto(accesos_no_api, mocker):
     """
     TB-390: si la dirección elegida ya no está en el catálogo de contacto,
