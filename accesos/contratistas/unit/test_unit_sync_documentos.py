@@ -97,6 +97,74 @@ def test_no_se_pisa_el_documento_de_otra_empresa(cuenta_sync):
     no_entra(cuenta_sync, documento_sync(cuenta_sync), "de otra empresa")
 
 
+AHORA = "2026-06-15 12:00:00"
+
+
+def fechas_guardadas(c, mocker, llegan, tenia=None):
+    """Fechas de subida que quedan en la cuenta del cliente. Deciden qué documento cuenta en la
+    caseta: si falla, el contratista deja uno viejo siempre primero mandando otra fecha."""
+    f = c.f
+    mocker.patch.object(c.acc, "_doc_ahora", return_value=AHORA)
+
+    def con_fechas(fechas):
+        return documento_sync(c, versiones=[{f["version_numero"]: n, f["version_fecha"]: x} for n, x in enumerate(fechas, 1)])
+
+    c.doc = con_fechas(tenia) if tenia else None
+    recibir(c, con_fechas(llegan))
+    return [v.get(f["version_fecha"]) for v in c.guardado[f["versiones"]]]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "fecha_subida")
+def test_la_fecha_de_subida_que_llega_se_conserva(cuenta_sync, mocker):
+    """Llegan en lotes: con la hora de llegada no se sabría cuál se subió después."""
+    assert fechas_guardadas(cuenta_sync, mocker, ["2026-02-01 10:00:00"]) == ["2026-02-01 10:00:00"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "fecha_subida")
+def test_una_subida_reciente_desde_otra_zona_horaria_se_conserva(cuenta_sync, mocker):
+    """En Cancún es una hora más: no es una fecha futura."""
+    assert fechas_guardadas(cuenta_sync, mocker, ["2026-06-15 12:59:00"]) == ["2026-06-15 12:59:00"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_reenviar_corrige_una_fecha_futura_ya_guardada(cuenta_sync, mocker):
+    """Si se quedara, el documento subiría al primer lugar al llegar ese día."""
+    assert fechas_guardadas(cuenta_sync, mocker, ["2026-02-01 10:00:00"], tenia=["2027-01-15 00:00:00"]) == ["2026-02-01 10:00:00"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_reenviar_no_le_pone_fecha_de_hoy_a_una_version_vieja(cuenta_sync, mocker):
+    """Ninguna fecha sirve: sin ella cuenta la de creación. Con la de hoy quedaría delante del vigente."""
+    futura = ["2027-01-15 00:00:00"]
+    assert fechas_guardadas(cuenta_sync, mocker, futura, tenia=futura) == [None]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "fecha_subida")
+def test_una_fecha_de_subida_futura_se_cambia_por_la_de_llegada(cuenta_sync, mocker):
+    """Con ella el documento quedaría primero. Dos días ya no los explica otra zona horaria."""
+    assert fechas_guardadas(cuenta_sync, mocker, ["2026-06-17 12:00:00"]) == [AHORA]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "fecha_subida")
+def test_una_fecha_de_subida_que_no_se_entiende_se_cambia_por_la_de_llegada(cuenta_sync, mocker):
+    """Como texto, "zzz" va después de cualquier fecha."""
+    assert fechas_guardadas(cuenta_sync, mocker, ["zzz"]) == [AHORA]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento")
+def test_reenviar_no_cambia_la_fecha_de_una_version_que_ya_estaba(cuenta_sync, mocker):
+    """Solo la versión nueva trae su fecha."""
+    assert fechas_guardadas(cuenta_sync, mocker, ["2026-06-14 10:00:00", "2026-06-15 10:00:00"],
+                            tenia=["2026-02-01 10:00:00"]) == ["2026-02-01 10:00:00", "2026-06-15 10:00:00"]
+
+
 def decidir(c, version, valor="Rechazado"):
     f = c.f
     return c.acc._sync_in_decision_documento(c.acc, REL, {

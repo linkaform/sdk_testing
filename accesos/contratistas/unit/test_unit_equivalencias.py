@@ -527,6 +527,26 @@ def test_un_documento_sin_fecha_de_subida_usa_la_de_creacion(yo):
 
 @pytest.mark.unit
 @pytest.mark.target("_doc_recientes")
+def test_lo_recien_subido_cuenta_para_quien_lo_lee_en_otra_zona_horaria(yo, mocker):
+    """doc1 se subió a las 10 y en Tijuana son las 8:10. Si falla, la caseta usa el vencido unas horas."""
+    con_tres_ine(yo)
+    mocker.patch.object(yo, "_doc_ahora", return_value="2026-03-01 08:10:00")
+    assert [d["_id"] for d in yo._doc_recientes(yo.formas[DOCUMENTOS])] == ["doc1", "doc0", "doc2"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_recientes")
+def test_una_fecha_de_subida_futura_no_pone_primero_al_documento(yo):
+    """Pudo guardarse antes de revisar las que llegan de otra cuenta: cuenta la de creación."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    con_tres_ine(yo)
+    con_documento(yo, INE_NORTE)[f["versiones"]] = [{f["version_fecha"]: "2999-01-01 00:00:00"}]
+    yo.formas[DOCUMENTOS][-1]["created_at"] = datetime(2026, 1, 15)
+    assert [d["_id"] for d in yo._doc_recientes(yo.formas[DOCUMENTOS])] == ["doc1", "doc0", "doc3", "doc2"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_recientes")
 def test_dos_subidos_en_el_mismo_segundo_van_por_creacion(yo):
     """Si decidiera la última edición, comentar el viejo lo pondría primero."""
     f = yo.ctr_f["documentos_de_cumplimiento"]
