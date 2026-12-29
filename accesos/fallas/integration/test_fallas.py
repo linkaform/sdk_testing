@@ -87,6 +87,7 @@ def test_todos_trae_fallas_abiertas_y_cerradas(acceso_obj, mock_falla_nueva, fal
     TB-143: la pestaña Todos no filtra por estatus. Con una falla abierta y
     otra cerrada, Todos debe traer las dos, cada una con su estatus; si falta
     una, el historial de fallas queda incompleto.
+    Bug 2610-1521 corregido (addons 010083c).
     """
     otra = copy.deepcopy(mock_falla_nueva)
     otra["falla_comentarios"] = f"{COMENTARIO_FALLA} {uuid.uuid4().hex[:8]}"
