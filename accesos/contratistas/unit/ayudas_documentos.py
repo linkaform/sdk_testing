@@ -42,7 +42,7 @@ def documento_sync(c, decision="Aprobado", versiones=1, **otros):
         f["compartido_con"]: [{f["compartido_con_id"]: CLIENTE, f["compartido_con_nombre"]: "Cliente"},
                               {f["compartido_con_id"]: OTRO_CLIENTE, f["compartido_con_nombre"]: "Otro"}],
         f["aprobaciones"]: [{f["aprobacion_cliente_id"]: CLIENTE, f["aprobacion_decision"]: opt(decision)}],
-        f["versiones"]: [{f["version_numero"]: i + 1} for i in range(versiones)],
+        f["versiones"]: versiones if isinstance(versiones, list) else [{f["version_numero"]: i + 1} for i in range(versiones)],
         **{f[k]: v for k, v in otros.items()}}
 
 

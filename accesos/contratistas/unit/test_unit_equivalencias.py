@@ -9,8 +9,11 @@ corren a mano (no están en test_unit_cases.py).
 """
 
 import copy
+from datetime import datetime
 
 import pytest
+
+from .test_unit_cases import hoy_fijo
 
 pytestmark = pytest.mark.back("sanic")
 
@@ -484,16 +487,19 @@ def test_un_cliente_no_ve_en_la_lista_lo_que_no_se_le_compartio(yo):
 
 
 def con_tres_ine(acc):
-    """Tres INE guardadas en desorden; del más nuevo al más viejo son doc1, doc0, doc2."""
-    for _ in range(3):
-        con_documento(acc, INE_NORTE)
-    for r, fecha in zip(acc.formas[DOCUMENTOS], ("2026-02-01", "2026-03-01", "2026-01-01")):
-        r["updated_at"] = fecha
+    """Tres INE; de la subida más reciente a la más vieja son doc1, doc0, doc2. Se editaron
+    después en el orden contrario: comentar o compartir no las hace más nuevas."""
+    f = acc.ctr_f["documentos_de_cumplimiento"]
+    for subidas, editada in ((["2026-02-01"], "2026-05-02"), (["2025-12-01", "2026-03-01"], "2026-05-01"),
+                             (["2026-01-01"], "2026-05-03")):
+        con_documento(acc, INE_NORTE)[f["versiones"]] = [
+            {f["version_numero"]: n, f["version_fecha"]: f"{dia} 10:00:00"} for n, dia in enumerate(subidas, 1)]
+        acc.formas[DOCUMENTOS][-1].update(created_at=datetime(2025, 12, 1), updated_at=datetime.fromisoformat(editada))
 
 
 @pytest.mark.unit
 @pytest.mark.target("list_documentos")
-def test_la_lista_de_documentos_va_del_mas_nuevo_al_mas_viejo(yo):
+def test_la_lista_de_documentos_va_de_la_subida_mas_nueva_a_la_mas_vieja(yo):
     """La caseta enseña el primero de cada requerimiento: en otro orden, el guardia ve la INE vencida."""
     con_tres_ine(yo)
     assert [d["id"] for d in yo.list_documentos()["items"]] == ["doc1", "doc0", "doc2"]
@@ -501,7 +507,66 @@ def test_la_lista_de_documentos_va_del_mas_nuevo_al_mas_viejo(yo):
 
 @pytest.mark.unit
 @pytest.mark.target("_cum_documentos")
-def test_el_cumplimiento_revisa_del_mas_nuevo_al_mas_viejo(yo):
+def test_el_cumplimiento_revisa_de_la_subida_mas_nueva_a_la_mas_vieja(yo):
     """Con la vencida primero, la caseta no deja entrar a quien ya subió la vigente."""
     con_tres_ine(yo)
     assert [d["_id"] for d in yo._cum_documentos(YO, {})] == ["doc1", "doc0", "doc2"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_recientes")
+def test_un_documento_sin_fecha_de_subida_usa_la_de_creacion(yo):
+    """Hay documentos cuya versión no trae fecha, o sin versiones."""
+    con_tres_ine(yo)
+    con_documento(yo, INE_NORTE)
+    con_documento(yo, INE_NORTE).pop(yo.ctr_f["documentos_de_cumplimiento"]["versiones"])
+    yo.formas[DOCUMENTOS][3]["created_at"] = datetime(2026, 2, 15)
+    yo.formas[DOCUMENTOS][4]["created_at"] = datetime(2026, 1, 15)
+    assert [d["_id"] for d in yo._doc_recientes(yo.formas[DOCUMENTOS])] == ["doc1", "doc3", "doc0", "doc4", "doc2"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_recientes")
+def test_lo_recien_subido_cuenta_para_quien_lo_lee_en_otra_zona_horaria(yo, mocker):
+    """doc1 se subió a las 10 y en Tijuana son las 8:10. Si falla, la caseta usa el vencido unas horas."""
+    con_tres_ine(yo)
+    mocker.patch.object(yo, "_doc_ahora", return_value="2026-03-01 08:10:00")
+    assert [d["_id"] for d in yo._doc_recientes(yo.formas[DOCUMENTOS])] == ["doc1", "doc0", "doc2"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_recientes")
+def test_una_fecha_de_subida_futura_no_pone_primero_al_documento(yo):
+    """Pudo guardarse antes de revisar las que llegan de otra cuenta: cuenta la de creación."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    con_tres_ine(yo)
+    con_documento(yo, INE_NORTE)[f["versiones"]] = [{f["version_fecha"]: "2999-01-01 00:00:00"}]
+    yo.formas[DOCUMENTOS][-1]["created_at"] = datetime(2026, 1, 15)
+    assert [d["_id"] for d in yo._doc_recientes(yo.formas[DOCUMENTOS])] == ["doc1", "doc0", "doc3", "doc2"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_doc_recientes")
+def test_dos_subidos_en_el_mismo_segundo_van_por_creacion(yo):
+    """Si decidiera la última edición, comentar el viejo lo pondría primero."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    for creado, editado in ((1, 9), (2, 3)):
+        con_documento(yo, INE_NORTE)[f["versiones"]] = [{f["version_fecha"]: "2026-02-01 10:00:00"}]
+        yo.formas[DOCUMENTOS][-1].update(created_at=datetime(2026, 2, creado), updated_at=datetime(2026, 2, editado))
+    assert [d["_id"] for d in yo._doc_recientes(yo.formas[DOCUMENTOS])] == ["doc1", "doc0"]
+
+
+@pytest.mark.unit
+@pytest.mark.target("_cum_documentos", "_cum_estado")
+def test_comentar_la_ine_vencida_no_quita_la_vigente(yo, mocker):
+    """La vencida se editó al último. Si falla, la caseta detiene a quien está al día."""
+    f = yo.ctr_f["documentos_de_cumplimiento"]
+    hoy_fijo(yo, mocker)
+    for vence, subida, editada in (("2026-01-31", "2025-01-31", 9), ("2027-01-31", "2026-01-31", 1)):
+        con_documento(yo, INE_NORTE, {NORTE: "aprobado"}).update({
+            f["vigencia_fin"]: vence, f["versiones"]: [{f["version_fecha"]: f"{subida} 10:00:00"}]})
+        yo.formas[DOCUMENTOS][-1]["updated_at"] = datetime(2026, 6, editada)
+    fila = {"requerimiento": {"id": INE_NORTE}, "sujeto": {"tipo": "Persona", "empresa": {"id": YO}, "empleado": {"id": "ana"}},
+            "periodo": {"clave": "unico", "inicio": "2026-01-01", "fin": "2026-12-31", "vence": "2026-01-01"}}
+    estado, doc = yo._cum_estado(fila, NORTE, {})
+    assert (estado, doc["_id"]) == ("Cumplido", "doc1")
