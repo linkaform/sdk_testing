@@ -132,6 +132,20 @@ def test_cambiar_la_vigencia_sin_version_nueva_lo_regresa_a_pendiente(cuenta_syn
 
 @pytest.mark.unit
 @pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_cambiar_solo_el_inicio_de_la_vigencia_lo_regresa_a_pendiente(cuenta_sync):
+    """El inicio también es parte de lo que el cliente revisó."""
+    assert al_reenviar(cuenta_sync, vigencia_inicio="2026-01-01") == ("Pendiente", "2026-12-31", opt("Por revisar"))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
+def test_la_misma_vigencia_con_hora_no_cuenta_como_alterada(cuenta_sync):
+    """Es el mismo día escrito de otra forma: no debe perder lo aprobado."""
+    assert al_reenviar(cuenta_sync, vigencia_fin="2026-12-31 00:00:00") == ("Aprobado", None, opt("Aceptado"))
+
+
+@pytest.mark.unit
+@pytest.mark.target("_sync_guardar_documento", "_doc_cambio_contenido")
 def test_cambiar_el_archivo_sin_version_nueva_lo_regresa_a_pendiente(cuenta_sync):
     """El cliente aprobó otro archivo."""
     assert al_reenviar(cuenta_sync, archivo=archivo("otro.pdf"))[0] == "Pendiente"
